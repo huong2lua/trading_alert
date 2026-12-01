@@ -6,6 +6,7 @@ import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/comma
 import { broadcast, listClients } from './bridge/tcp.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR } from './settings.js';
+import { executeCommand, exnessStatus } from './exness/trader.js';
 
 const handler = (build) => async (ctx) => {
   try {
@@ -39,7 +40,64 @@ const HELP = [
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
   '/ea: xem EA đang kết nối',
+  '',
+  'Vào lệnh thẳng trên Exness (không qua MT5): thêm <code>/ex</code> trước lệnh, vd <code>/ex BUY 4152.35 SL 4146.15 R25</code>',
+  '/ex: xem position/lệnh chờ trên Exness',
 ].join('\n');
+
+// ===== /ex: vào lệnh trên Exness qua Trader API (EXNESS_TRADING_ENABLED=false => DRY RUN) =====
+const STEP_ICON = { dry: '🧪', confirmed: '✅', rejected: '❌', failed: '❌', error: '⚠️', skip: '⏭' };
+
+function formatExResult(cmd, res) {
+  const head = res.dryRun ? '🧪 <b>DRY RUN</b> (EXNESS_TRADING_ENABLED=false, chưa gửi lệnh)' : '🏦 <b>Exness</b>';
+  const lines = [head, `<b>${esc(describe(cmd))}</b>`];
+  if (res.note) lines.push(`<i>${esc(res.note)}</i>`);
+  for (const s of res.steps) {
+    const tail = s.status === 'dry' || s.status === 'skip' ? '' : ` → ${esc(s.status)}`;
+    lines.push(`${STEP_ICON[s.status] ?? '•'} ${esc(s.desc)}${tail}${s.error ? `\n    <code>${esc(s.error)}</code>` : ''}`);
+    if (res.dryRun && s.request) lines.push(`<code>${esc(JSON.stringify(s.request))}</code>`);
+  }
+  return lines.join('\n');
+}
+
+function formatExStatus(st) {
+  const a = st.account;
+  const lines = [
+    `🏦 <b>Exness ${esc(st.instrument)}</b> · ${st.dryRun ? '🧪 DRY RUN' : '🔴 LIVE'}`,
+    `Balance <code>${esc(a.balance ?? '?')}</code> · Equity <code>${esc(a.equity ?? '?')}</code>`,
+  ];
+  const sltpOf = (id) => st.sltp.find((o) => o.position_id === id);
+  lines.push(st.positions.length ? '<b>Position:</b>' : 'Không có position.');
+  for (const p of st.positions) {
+    const s = sltpOf(p.position_id);
+    lines.push(`• #${p.position_id} ${esc(p.direction.toUpperCase())} ${esc(p.volume)} @ ${esc(p.open_price)} · SL ${esc(s?.stop_loss_price ?? '-')} · TP ${esc(s?.take_profit_price ?? '-')}`);
+  }
+  if (st.pending.length) lines.push('<b>Lệnh chờ:</b>');
+  for (const o of st.pending) {
+    lines.push(`• #${o.order_id} ${esc(o.direction?.toUpperCase() ?? '')} ${esc(o.order_type.toUpperCase())} ${esc(o.volume ?? '')} @ ${esc(o.price ?? '')} · SL ${esc(o.stop_loss_price ?? '-')} · TP ${esc(o.take_profit_price ?? '-')}`);
+  }
+  return lines.join('\n');
+}
+
+bot.command('ex', async (ctx) => {
+  if (!isOwner(ctx)) return;
+  const arg = String(ctx.match ?? '').trim();
+  const reply = (text, extra = {}) =>
+    ctx.reply(text, { parse_mode: 'HTML', reply_parameters: { message_id: ctx.message.message_id }, ...extra });
+  try {
+    if (!arg) return void (await reply(formatExStatus(await exnessStatus())));
+    const cmd = parseCommand(arg);
+    if (!cmd) return void (await reply(HELP));
+    if (cmd.error) return void (await reply(`⚠️ ${esc(cmd.error)}\nLệnh KHÔNG được gửi.`));
+
+    const res = await executeCommand(cmd);
+    console.log(`[EXNESS]${res.dryRun ? ' DRY RUN' : ''} ${describe(cmd)}`, JSON.stringify(res.steps));
+    await reply(formatExResult(cmd, res), { reply_markup: cmd.kind === 'order' ? orderKeyboard(cmd) : undefined });
+  } catch (err) {
+    console.error('Lệnh /ex lỗi:', err.message);
+    await reply(`⚠️ Exness lỗi: <code>${esc(err.message)}</code>`).catch(() => {});
+  }
+});
 
 bot.command('ea', async (ctx) => {
   if (!isOwner(ctx)) return;
@@ -103,6 +161,7 @@ export function startBot() {
       { command: 'liq', description: 'High/Low hôm qua, phiên NY, tuần trước' },
       { command: 'tpr', description: 'Xem/đổi TP_R trên nút copy' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
+      { command: 'ex', description: 'Vào lệnh / xem lệnh trên Exness' },
     ])
     .catch((err) => console.error('setMyCommands lỗi:', err.message));
 

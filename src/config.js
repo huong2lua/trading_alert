@@ -1,14 +1,20 @@
 import 'dotenv/config';
 
-export const SYMBOL = 'OANDA:XAUUSD';
-export const TIMEFRAME = process.env.TIMEFRAME || '15';
+export const SYMBOL = 'OANDA:XAUUSD'; // TradingView, chỉ còn dùng cho /liq
 export const ATR_LEN = 14;
 export const MACD_FAST = 12;
 export const MACD_SLOW = 26;
 export const HISTORY = 500;
 export const RECONNECT_DELAY_MS = 5000;
-export const STALE_TIMEOUT_MS = 20 * 60_000; // quá lâu không có update => coi như kết nối treo, kết nối lại
-export const WATCHDOG_TICK_MS = 60_000;
+// ===== Nguồn nến M15: Exness Trader API =====
+export const EXNESS_INSTRUMENT = process.env.EXNESS_INSTRUMENT || 'XAUUSD';
+export const TF_MS = 15 * 60_000; // M15
+export const HISTORY_DAYS = 7; // độ rộng mỗi lần lấy lịch sử (7 ngày/request đã chạy thật)
+export const MAX_HISTORY_CHUNKS = 4; // lấy lùi tối đa bấy nhiêu khúc để đủ HISTORY nến (chặn vòng lặp khi nghỉ lễ dài)
+export const CANDLE_DELAY_MS = 3000; // đợi sau mốc đóng nến cho server chốt dữ liệu
+export const CANDLE_RETRIES = 5; // chưa có nến vừa đóng thì thử lại tối đa bấy nhiêu lần
+export const CANDLE_RETRY_MS = 2000;
+export const MAX_FETCH_ERRORS = 3; // lỗi liên tiếp bấy nhiêu lần => kết thúc phiên, nạp lại lịch sử
 export const SEND_ONLY_ON_CHANGE = false; // true => bỏ hẳn tin khi không đổi trạng thái
 // Thế nào là "đổi trạng thái": 'color' = đổi 1 trong 4 màu MACD, 'signal' = đổi BUY <-> SELL
 export const CHANGE_MODE = 'color';
