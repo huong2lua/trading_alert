@@ -1,33 +1,9 @@
 import { bot } from './outputs/telegram.js';
-import { eventsToday, eventsThisWeek } from './calendar/queries.js';
-import { todayMessage, weekMessage, esc } from './calendar/format.js';
 import { TELEGRAM_OWNER_ID } from './config.js';
+import { esc } from './utils.js';
 import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
 import { broadcast, listClients } from './bridge/tcp.js';
-import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR } from './settings.js';
-
-const handler = (build) => async (ctx) => {
-  try {
-    await ctx.reply(await build(), { parse_mode: 'HTML' });
-  } catch (err) {
-    console.error('Lệnh bot lỗi:', err.message);
-    await ctx.reply('Chưa lấy được lịch ForexFactory, thử lại sau vài phút nhé.').catch(() => {});
-  }
-};
-
-bot.command('today', handler(async () => todayMessage(await eventsToday())));
-bot.command('week', handler(async () => weekMessage(await eventsThisWeek())));
-
-// High/Low hôm qua, phiên NY hôm qua, tuần trước (bấm số để copy)
-bot.command('liq', async (ctx) => {
-  try {
-    await ctx.reply(formatLiqMessage(await getLiquidityLevels()), { parse_mode: 'HTML' });
-  } catch (err) {
-    console.error('Lệnh /liq lỗi:', err.message);
-    await ctx.reply('Chưa lấy được dữ liệu TradingView, thử lại sau nhé.').catch(() => {});
-  }
-});
 
 // ===== Bridge MT5: chỉ chủ bot, chỉ chat riêng =====
 const isOwner = (ctx) => ctx.chat?.type === 'private' && TELEGRAM_OWNER_ID && ctx.from?.id === TELEGRAM_OWNER_ID;
@@ -63,7 +39,7 @@ bot.command('tpr', async (ctx) => {
   }
 });
 
-// Đăng ký sau các command để /today, /week, /ea không bị nuốt
+// Đăng ký sau các command để /ea, /tpr không bị nuốt
 bot.on('message:text', async (ctx) => {
   if (!isOwner(ctx)) return;
   const text = ctx.message.text;
@@ -98,9 +74,6 @@ export function startBot() {
   // hiện menu lệnh trong Telegram
   bot.api
     .setMyCommands([
-      { command: 'today', description: 'Tin USD high impact hôm nay' },
-      { command: 'week', description: 'Tin USD high impact cả tuần' },
-      { command: 'liq', description: 'High/Low hôm qua, phiên NY, tuần trước' },
       { command: 'tpr', description: 'Xem/đổi TP_R trên nút copy' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
     ])
