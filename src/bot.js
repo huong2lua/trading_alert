@@ -3,9 +3,9 @@ import { eventsToday, eventsThisWeek } from './calendar/queries.js';
 import { todayMessage, weekMessage, esc } from './calendar/format.js';
 import { TELEGRAM_OWNER_ID } from './config.js';
 import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
-import { broadcast, listClients } from './bridge/tcp.js';
+import { broadcast, listClients, log } from './bridge/tcp.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
-import { getTpR, setTpR } from './settings.js';
+import { getTpR, setTpR, getExpMin, setExpMin } from './settings.js';
 
 const handler = (build) => async (ctx) => {
   try {
@@ -36,9 +36,10 @@ const HELP = [
   'Cú pháp lệnh gửi EA:',
   '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25</code>',
   '<code>SELL 4155.45-4156.5 SL 4161.65 TP 4143.05 R25</code> (2 entry, chia đôi R)',
+  '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60</code> (LIMIT hết hạn sau 60 phút, EXP0 = GTC; không ghi = mặc định /exp)',
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
-  '/ea: xem EA đang kết nối',
+  '/ea: xem EA đang kết nối · /exp: xem/đổi thời hạn LIMIT mặc định',
 ].join('\n');
 
 bot.command('ea', async (ctx) => {
@@ -63,6 +64,27 @@ bot.command('tpr', async (ctx) => {
   }
 });
 
+// /exp: xem thời hạn LIMIT mặc định; /exp 90: đổi; /exp 0: GTC (chỉ chủ bot)
+const expText = (v) => (v > 0 ? `${v} phút` : 'GTC (không hết hạn)');
+
+bot.command('exp', async (ctx) => {
+  if (!TELEGRAM_OWNER_ID || ctx.from?.id !== TELEGRAM_OWNER_ID) return;
+  const arg = String(ctx.match ?? '').trim();
+  try {
+    if (!arg) {
+      return void (await ctx.reply(
+        `⏳ Thời hạn LIMIT mặc định: <code>${expText(getExpMin())}</code>\nĐổi: <code>/exp 90</code> · GTC: <code>/exp 0</code>`,
+        { parse_mode: 'HTML' },
+      ));
+    }
+    const old = getExpMin();
+    const v = setExpMin(/^\d+$/.test(arg) ? Number(arg) : NaN);
+    await ctx.reply(`✅ Đã đổi thời hạn LIMIT mặc định: ${expText(old)} ➜ <b>${expText(v)}</b>`, { parse_mode: 'HTML' });
+  } catch (err) {
+    await ctx.reply(`⚠️ ${esc(err.message)}`, { parse_mode: 'HTML' }).catch(() => {});
+  }
+});
+
 // Đăng ký sau các command để /today, /week, /ea không bị nuốt
 bot.on('message:text', async (ctx) => {
   if (!isOwner(ctx)) return;
@@ -76,7 +98,7 @@ bot.on('message:text', async (ctx) => {
 
     const lines = toEaLines(cmd);
     const sent = broadcast(lines);
-    console.log(`[BRIDGE] ${describe(cmd)} -> ${sent} EA`, JSON.stringify(lines));
+    log(`${describe(cmd)} -> ${sent} EA`, JSON.stringify(lines));
 
     await ctx.reply(
       sent > 0 ? `✅ ${esc(describe(cmd))} → ${sent} EA` : 'Không có EA nào đang kết nối.',
@@ -102,6 +124,7 @@ export function startBot() {
       { command: 'week', description: 'Tin USD high impact cả tuần' },
       { command: 'liq', description: 'High/Low hôm qua, phiên NY, tuần trước' },
       { command: 'tpr', description: 'Xem/đổi TP_R trên nút copy' },
+      { command: 'exp', description: 'Xem/đổi thời hạn LIMIT mặc định (phút)' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
     ])
     .catch((err) => console.error('setMyCommands lỗi:', err.message));

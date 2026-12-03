@@ -1,5 +1,8 @@
 import net from 'node:net';
-import { SOCKET_TOKEN, BRIDGE_HOST, BRIDGE_PORT } from '../config.js';
+import { SOCKET_TOKEN, BRIDGE_HOST, BRIDGE_PORT, BRIDGE_LOG } from '../config.js';
+
+// Log chi tiết (lệnh, kết nối/ngắt EA): chỉ in khi BRIDGE_LOG=1
+export const log = (...args) => BRIDGE_LOG && console.log('[BRIDGE]', ...args);
 
 // TCP server cho EA MT5. Giao thức theo dòng (\n):
 //   EA -> server: {"type":"HELLO","token":"...","login":123,"server":"..."} rồi PING định kỳ
@@ -36,7 +39,7 @@ function handleLine(client, line) {
   client.login = String(hello.login ?? '?');
   client.server = String(hello.server ?? '?');
   clearTimeout(client.authTimer);
-  console.log(`[BRIDGE] EA ${client.login}@${client.server} đã kết nối`);
+  log(`EA ${client.login}@${client.server} đã kết nối`);
   sendLine(client.socket, 'AUTH_OK');
 }
 
@@ -70,7 +73,7 @@ function onConnection(socket) {
   socket.on('close', () => {
     clearTimeout(client.authTimer);
     clients.delete(client);
-    if (client.authenticated) console.log(`[BRIDGE] EA ${client.login}@${client.server} ngắt kết nối`);
+    if (client.authenticated) log(`EA ${client.login}@${client.server} ngắt kết nối`);
   });
 }
 

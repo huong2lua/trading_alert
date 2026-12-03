@@ -1,9 +1,10 @@
 #property strict
-#property version "6.00"
+#property version "6.20"
 
 // Nhận lệnh từ bot Telegram (repo fx, src/bridge/tcp.js) qua TCP.
 // Mỗi dòng là một JSON phẳng:
-//   {"id":"m3k9x-1","type":"BUY","entry":4147.47,"sl":4140.15,"tp":4161.11,"risk":12.5}
+//   {"id":"m3k9x-1","type":"BUY","entry":4147.47,"sl":4140.15,"tp":4161.11,"risk":12.5,"exp":240}
+//   exp = thời hạn LIMIT (phút) do server gửi, 0 hoặc thiếu = GTC. Mặc định đổi bằng /exp trên Telegram.
 //   {"type":"SL","price":4146.15}  {"type":"TP","price":4164.75}  {"type":"BE"}  {"type":"CANCEL"}
 //   {"type":"CLOSE","side":"ALL"|"BUY"|"SELL"}
 
@@ -23,8 +24,6 @@ input long   MAGIC                = 2501153001;
 input string COMMENT_TXT          = "";
 input bool   DEBUG_LOG            = false;
 
-// Thời hạn pending LIMIT tính từ lúc nhận lệnh (phút). 0 = GTC.
-input int    LIMIT_EXPIRY_MINUTES = 240;
 input double BE_OFFSET_PRICE      = 0.1;
 
 // Chốt chặn tại tài khoản: risk (USD) trong lệnh lớn hơn mức này => bỏ lệnh. 0 = không chặn.
@@ -61,6 +60,7 @@ string   g_trade_symbol         = "";
 bool     g_chart_recovering     = false;
 bool     g_pending_chart        = false;
 datetime g_last_chart_recovery  = 0;
+datetime g_last_expiry_check    = 0;
 
 //================ LOG / STRING =================//
 
@@ -767,6 +767,68 @@ int ClosePositions(const string side)
    return closed;
 }
 
+//================ EXPIRY DO EA QUẢN LÝ =================//
+// Khi broker không nhận expiration, lệnh đặt GTC và hạn lưu ở GlobalVariable
+// (còn qua restart EA/terminal). OnTimer kiểm tra mỗi giây và tự hủy khi tới hạn.
+
+string ExpiryVarPrefix()
+{
+   return StringFormat("fxexp_%I64d_", AccountInfoInteger(ACCOUNT_LOGIN));
+}
+
+string ExpiryVarName(const ulong ticket)
+{
+   return ExpiryVarPrefix() + StringFormat("%I64u", ticket);
+}
+
+void CheckManagedExpiry()
+{
+   datetime nowLocal = TimeLocal();
+
+   if(nowLocal == g_last_expiry_check)
+      return;
+
+   g_last_expiry_check = nowLocal;
+
+   string   prefix = ExpiryVarPrefix();
+   datetime now    = TimeTradeServer();
+
+   for(int i = GlobalVariablesTotal() - 1; i >= 0; i--)
+   {
+      string name = GlobalVariableName(i);
+
+      if(StringFind(name, prefix) != 0)
+         continue;
+
+      ulong ticket = (ulong)StringToInteger(StringSubstr(name, StringLen(prefix)));
+
+      // Đã khớp / đã hủy => không còn pending
+      if(ticket == 0 || !OrderSelect(ticket))
+      {
+         GlobalVariableDel(name);
+         continue;
+      }
+
+      datetime deadline = (datetime)GlobalVariableGet(name);
+
+      if(now < deadline)
+         continue;
+
+      ResetLastError();
+
+      if(trade.OrderDelete(ticket))
+      {
+         GlobalVariableDel(name);
+         Info(StringFormat("EXPIRED (EA) | ticket=%I64u | hạn %s", ticket, TimeToString(deadline, TIME_DATE | TIME_SECONDS)));
+      }
+      else
+      {
+         Info(StringFormat("EXPIRE FAIL | ticket=%I64u | ret=%u | %s | error=%d",
+                           ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription(), GetLastError()));
+      }
+   }
+}
+
 //================ PLACE ORDER =================//
 
 bool PlaceLimit(const bool isBuy,
@@ -774,11 +836,17 @@ bool PlaceLimit(const bool isBuy,
                 const double lot,
                 const double entry,
                 const double stopLoss,
-                const double takeProfit)
+                const double takeProfit,
+                const int expMin,
+                bool &managedExpiry)
 {
-   ENUM_ORDER_TYPE_TIME timeType = (LIMIT_EXPIRY_MINUTES > 0) ? ORDER_TIME_SPECIFIED : ORDER_TIME_GTC;
-   datetime expiry = (LIMIT_EXPIRY_MINUTES > 0)
-                     ? (datetime)(TimeCurrent() + (long)LIMIT_EXPIRY_MINUTES * 60)
+   managedExpiry = false;
+
+   // Thời hạn pending LIMIT tính từ lúc nhận lệnh (phút). 0 = GTC.
+   // Dùng giờ server thật (TimeTradeServer), không dùng TimeCurrent (giờ tick cuối, có thể trễ).
+   ENUM_ORDER_TYPE_TIME timeType = (expMin > 0) ? ORDER_TIME_SPECIFIED : ORDER_TIME_GTC;
+   datetime expiry = (expMin > 0)
+                     ? (datetime)(TimeTradeServer() + (long)expMin * 60)
                      : (datetime)0;
 
    ResetLastError();
@@ -787,17 +855,27 @@ bool PlaceLimit(const bool isBuy,
       ? trade.BuyLimit(lot, entry, symbol, stopLoss, takeProfit, timeType, expiry, COMMENT_TXT)
       : trade.SellLimit(lot, entry, symbol, stopLoss, takeProfit, timeType, expiry, COMMENT_TXT);
 
-   // Một số broker không nhận expiry => thử lại GTC
+   // Broker không nhận expiry (hạn quá ngắn / không hỗ trợ) => đặt GTC rồi EA tự hủy khi tới hạn
    if(!ok && timeType == ORDER_TIME_SPECIFIED)
    {
-      Log(StringFormat("LIMIT SPECIFIED FAILED -> TRY GTC | ret=%u | %s",
-                       trade.ResultRetcode(), trade.ResultRetcodeDescription()));
+      uint   rejRet  = trade.ResultRetcode();
+      string rejDesc = trade.ResultRetcodeDescription();
 
       ResetLastError();
 
       ok = isBuy
          ? trade.BuyLimit(lot, entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0, COMMENT_TXT)
          : trade.SellLimit(lot, entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0, COMMENT_TXT);
+
+      if(ok && trade.ResultOrder() > 0)
+      {
+         ulong ticket = trade.ResultOrder();
+         GlobalVariableSet(ExpiryVarName(ticket), (double)expiry);
+         managedExpiry = true;
+
+         Info(StringFormat("LIMIT expiry bị từ chối (ret=%u | %s) -> GTC, EA tự hủy ticket=%I64u lúc %s",
+                           rejRet, rejDesc, ticket, TimeToString(expiry, TIME_DATE | TIME_SECONDS)));
+      }
    }
 
    return ok;
@@ -813,6 +891,7 @@ void PlaceSignalOrder(const bool isBuy, const string json)
    double sl    = GetDouble(json, "sl");
    double tp    = GetDouble(json, "tp");
    double risk  = GetDouble(json, "risk");
+   int    expMin = (int)MathMax(0.0, GetDouble(json, "exp"));
 
    if(entry <= 0.0 || sl <= 0.0 || risk <= 0.0)
    {
@@ -879,10 +958,11 @@ void PlaceSignalOrder(const bool isBuy, const string json)
 
    ResetLastError();
 
+   bool managedExpiry = false;
    bool ok = useMarket
       ? (isBuy ? trade.Buy(lot, symbol, 0.0, sl, tp, COMMENT_TXT)
                : trade.Sell(lot, symbol, 0.0, sl, tp, COMMENT_TXT))
-      : PlaceLimit(isBuy, symbol, lot, entry, sl, tp);
+      : PlaceLimit(isBuy, symbol, lot, entry, sl, tp, expMin, managedExpiry);
 
    uint retcode = trade.ResultRetcode();
 
@@ -894,10 +974,11 @@ void PlaceSignalOrder(const bool isBuy, const string json)
       return;
    }
 
-   Info(StringFormat("TRADE OK | id=%s | %s %s | ticket=%I64u | %s | lot=%.3f | entry=%.*f | sl=%.*f | tp=%.*f | risk=%.2f/%.2f %s",
+   Info(StringFormat("TRADE OK | id=%s | %s %s | ticket=%I64u | %s | lot=%.3f | entry=%.*f | sl=%.*f | tp=%.*f | risk=%.2f/%.2f %s | exp=%s",
                      id, side, useMarket ? "MARKET" : "LIMIT", trade.ResultOrder(), symbol, lot,
                      digits, price, digits, sl, digits, tp,
-                     lot * lossPerLot, riskAccount, currency));
+                     lot * lossPerLot, riskAccount, currency,
+                     useMarket ? "-" : (expMin > 0 ? IntegerToString(expMin) + "m" + (managedExpiry ? " (EA tự hủy)" : "") : "GTC")));
 }
 
 //================ SIGNAL DISPATCH =================//
@@ -950,12 +1031,6 @@ int OnInit()
    if(RECONNECT_SECONDS < 1)
    {
       Print("RECONNECT_SECONDS must be >= 1");
-      return INIT_PARAMETERS_INCORRECT;
-   }
-
-   if(LIMIT_EXPIRY_MINUTES < 0)
-   {
-      Print("LIMIT_EXPIRY_MINUTES must be >= 0");
       return INIT_PARAMETERS_INCORRECT;
    }
 
@@ -1070,4 +1145,5 @@ void OnTimer()
    }
 
    ReadSignalSocket();
+   CheckManagedExpiry();
 }

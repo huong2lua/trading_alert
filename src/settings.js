@@ -1,29 +1,48 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { TP_R } from './config.js';
+import { TP_R, LIMIT_EXPIRY_MINUTES } from './config.js';
 
 // Cài đặt đổi được lúc chạy qua Telegram, lưu vào data/settings.json để restart không mất
 const FILE = 'data/settings.json';
 const TP_R_MIN = 0.5;
 const TP_R_MAX = 10;
+export const EXP_MIN = 0; // 0 = GTC
+export const EXP_MAX = 10080; // 1 tuần
 
-const settings = { tpR: TP_R }; // giá trị trong config chỉ là mặc định
+const validTpR = (v) => Number.isFinite(v) && v >= TP_R_MIN && v <= TP_R_MAX;
+export const validExp = (v) => Number.isInteger(v) && v >= EXP_MIN && v <= EXP_MAX;
+
+// giá trị trong config chỉ là mặc định
+const settings = { tpR: TP_R, expMin: LIMIT_EXPIRY_MINUTES };
 
 try {
   const saved = JSON.parse(readFileSync(FILE, 'utf8'));
-  if (Number.isFinite(saved.tpR) && saved.tpR >= TP_R_MIN && saved.tpR <= TP_R_MAX) settings.tpR = saved.tpR;
+  if (validTpR(saved.tpR)) settings.tpR = saved.tpR;
+  if (validExp(saved.expMin)) settings.expMin = saved.expMin;
 } catch {
   // chưa có file hoặc file hỏng => dùng mặc định
+}
+
+function save() {
+  mkdirSync(dirname(FILE), { recursive: true });
+  writeFileSync(FILE, JSON.stringify(settings, null, 2));
 }
 
 export const getTpR = () => settings.tpR;
 
 export function setTpR(v) {
-  if (!Number.isFinite(v) || v < TP_R_MIN || v > TP_R_MAX) {
-    throw new Error(`TP_R phải là số từ ${TP_R_MIN} đến ${TP_R_MAX}`);
-  }
+  if (!validTpR(v)) throw new Error(`TP_R phải là số từ ${TP_R_MIN} đến ${TP_R_MAX}`);
   settings.tpR = v;
-  mkdirSync(dirname(FILE), { recursive: true });
-  writeFileSync(FILE, JSON.stringify(settings, null, 2));
+  save();
+  return v;
+}
+
+// Thời hạn LIMIT mặc định (phút) khi lệnh Telegram không ghi EXP
+export const getExpMin = () => settings.expMin;
+
+export function setExpMin(v) {
+  if (!validExp(v)) throw new Error(`Thời hạn phải là số phút nguyên từ ${EXP_MIN} đến ${EXP_MAX} (0 = GTC)`);
+  settings.expMin = v;
+  save();
   return v;
 }

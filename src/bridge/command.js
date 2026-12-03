@@ -1,9 +1,12 @@
 import { round } from '../utils.js';
+import { getExpMin, validExp, EXP_MAX } from '../settings.js';
 
 // Cú pháp lệnh gửi vào bot (không phân biệt hoa/thường):
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25
 //   BUY 4152.35 SL 4146.15 R25                      (TP không bắt buộc)
 //   SELL 4155.45-4156.5 SL 4161.65 TP 4143.05 R25   (tối đa 2 entry, chia đều risk)
+//   BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60     (LIMIT hết hạn sau 60 phút, EXP0 = GTC;
+//                                                    không ghi => lấy mặc định /exp)
 //   SL 4146.15 | TP 4164.75 | BE | CANCEL | CLOSE [BUY|SELL]
 const NUM = '(\\d+(?:\\.\\d+)?)';
 
@@ -47,19 +50,24 @@ function parseOrder(side, text) {
   if (risk === null) return { error: 'Thiếu R (vd: R25 = rủi ro 25$)' };
   if (!(risk > 0)) return { error: 'R phải > 0' };
 
+  const exp = pick(text, 'EXP');
+  if (exp === null && /\bEXP\b/.test(text)) return { error: 'EXP phải là số phút (vd: EXP60, EXP0 = GTC)' };
+  if (exp !== null && !validExp(exp)) return { error: `EXP phải là số phút nguyên từ 0 đến ${EXP_MAX}` };
+
   const isBuy = side === 'BUY';
   for (const e of entries) {
     if (isBuy ? sl >= e : sl <= e) return { error: `SL ${sl} nằm sai phía entry ${e}` };
     if (tp !== null && (isBuy ? tp <= e : tp >= e)) return { error: `TP ${tp} nằm sai phía entry ${e}` };
   }
 
-  return { kind: 'order', side, entries, sl, tp, risk };
+  return { kind: 'order', side, entries, sl, tp, risk, exp };
 }
 
 // Mỗi phần tử là một dòng JSON phẳng gửi EA
 export function toEaLines(cmd, id = Date.now().toString(36)) {
   if (cmd.kind === 'order') {
     const risk = round(cmd.risk / cmd.entries.length, 2);
+    const exp = cmd.exp ?? getExpMin(); // không ghi EXP => server điền mặc định
     return cmd.entries.map((entry, i) => ({
       id: `${id}-${i + 1}`,
       type: cmd.side,
@@ -67,6 +75,7 @@ export function toEaLines(cmd, id = Date.now().toString(36)) {
       sl: cmd.sl,
       tp: cmd.tp ?? 0, // 0 = không đặt TP (EA bỏ qua)
       risk,
+      exp, // phút, 0 = GTC
     }));
   }
   if (cmd.kind === 'SL' || cmd.kind === 'TP') return [{ type: cmd.kind, price: cmd.price }];
@@ -79,7 +88,9 @@ export function describe(cmd) {
   if (cmd.kind === 'order') {
     const n = cmd.entries.length;
     const tp = cmd.tp === null ? ' · không TP' : '';
-    return `${cmd.side} ${cmd.entries.join(' - ')}${n > 1 ? ` (${n} lệnh)` : ''} · SL ${cmd.sl}${tp} · ${cmd.risk}$`;
+    const expVal = cmd.exp ?? getExpMin();
+    const exp = `${expVal > 0 ? `Hết hạn: ${expVal}p` : 'GTC'}${cmd.exp === null ? ' (mặc định)' : ''}`;
+    return `${cmd.side} ${cmd.entries.join(' - ')}${n > 1 ? ` (${n} lệnh)` : ''} · SL ${cmd.sl}${tp} · ${cmd.risk}$\n${exp}`;
   }
   if (cmd.kind === 'SL' || cmd.kind === 'TP') return `${cmd.kind} all ${cmd.price}`;
   if (cmd.kind === 'CLOSE') return `CLOSE ${cmd.side ?? 'all'}`;
