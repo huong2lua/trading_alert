@@ -1,5 +1,5 @@
 import { round } from '../utils.js';
-import { getExpMin, validExp, EXP_MAX } from '../settings.js';
+import { getExpMin, validExp, normExp, EXP_MAX } from '../settings.js';
 
 // Cú pháp lệnh gửi vào bot (không phân biệt hoa/thường):
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25
@@ -60,7 +60,7 @@ function parseOrder(side, text) {
     if (tp !== null && (isBuy ? tp <= e : tp >= e)) return { error: `TP ${tp} nằm sai phía entry ${e}` };
   }
 
-  return { kind: 'order', side, entries, sl, tp, risk, exp };
+  return { kind: 'order', side, entries, sl, tp, risk, exp: exp === null ? null : normExp(exp) };
 }
 
 // Mỗi phần tử là một dòng JSON phẳng gửi EA
