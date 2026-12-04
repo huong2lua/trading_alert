@@ -40,6 +40,7 @@ const HELP = [
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
   `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
+  'Gửi riêng 1 MT5: thêm <code>@id</code> cuối lệnh, vd <code>BUY 4146 SL 4140 R25 @B</code> (id = EA_ID hoặc số tài khoản, không ghi = mọi EA)',
   '/ea: xem EA đang kết nối · /exp: xem/đổi thời hạn LIMIT mặc định',
 ].join('\n');
 
@@ -98,11 +99,15 @@ bot.on('message:text', async (ctx) => {
     if (cmd.error) return void (await ctx.reply(`⚠️ ${esc(cmd.error)}\nLệnh KHÔNG được gửi.`, { parse_mode: 'HTML' }));
 
     const lines = toEaLines(cmd);
-    const sent = broadcast(lines);
+    const sent = broadcast(lines, cmd.target ?? null);
     log(`${describe(cmd)} -> ${sent} EA`, JSON.stringify(lines));
 
     await ctx.reply(
-      sent > 0 ? `✅ ${esc(describe(cmd))} → ${sent} EA` : 'Không có EA nào đang kết nối.',
+      sent > 0
+        ? `✅ ${esc(describe(cmd))} → ${sent} EA`
+        : cmd.target
+          ? `Không có EA nào có id <b>@${esc(cmd.target)}</b> đang kết nối.`
+          : 'Không có EA nào đang kết nối.',
       {
         parse_mode: 'HTML',
         reply_parameters: { message_id: ctx.message.message_id },
@@ -123,9 +128,9 @@ export function startBot() {
     .setMyCommands([
       { command: 'today', description: 'Tin USD high impact hôm nay' },
       { command: 'week', description: 'Tin USD high impact cả tuần' },
-      { command: 'liq', description: 'High/Low hôm qua, phiên NY, tuần trước' },
-      { command: 'tpr', description: 'Xem/đổi TP_R trên nút copy' },
-      { command: 'exp', description: 'Xem/đổi thời hạn LIMIT mặc định (phút)' },
+      { command: 'liq', description: 'Các mốc thanh khoản' },
+      { command: 'tpr', description: 'Xem/đổi RR' },
+      { command: 'exp', description: 'Xem/đổi hết hạn limit (phút)' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
     ])
     .catch((err) => console.error('setMyCommands lỗi:', err.message));

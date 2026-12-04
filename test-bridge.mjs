@@ -22,6 +22,12 @@ const cases = [
   'ALL BE',
   'ALL SL 4000',
   'ALL BUY 1 SL 0.5 R10',
+  'BUY 4152.35 SL 4146.15 TP 4164.75 R25 @b',
+  'BTC SL 94500 @B',
+  'ALL CLOSE @123456',
+  'BE @',
+  'BE @b!',
+  'hello there @B',
   'hello there',
 ];
 
@@ -29,6 +35,7 @@ for (const c of cases) {
   const cmd = parseCommand(c);
   console.log(`\n> ${c}`);
   if (!cmd || cmd.error) { console.log('  ', cmd); continue; }
+  if (cmd.target) console.log('   target:', cmd.target);
   console.log('   describe:', describe(cmd).replace(/\n/g, ' | '));
   for (const l of toEaLines(cmd, 'test')) console.log('   EA:', JSON.stringify(l));
   if (cmd.kind === 'order')

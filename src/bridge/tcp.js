@@ -5,7 +5,7 @@ import { SOCKET_TOKEN, BRIDGE_HOST, BRIDGE_PORT, BRIDGE_LOG } from '../config.js
 export const log = (...args) => BRIDGE_LOG && console.log('[BRIDGE]', ...args);
 
 // TCP server cho EA MT5. Giao thức theo dòng (\n):
-//   EA -> server: {"type":"HELLO","token":"...","login":123,"server":"..."} rồi PING định kỳ
+//   EA -> server: {"type":"HELLO","token":"...","login":123,"server":"...","id":"B"} rồi PING định kỳ
 //   server -> EA: AUTH_OK | AUTH_FAILED | PING | PONG | một dòng JSON cho mỗi lệnh
 const AUTH_TIMEOUT_MS = 5_000;
 const HEARTBEAT_MS = 30_000;
@@ -38,8 +38,9 @@ function handleLine(client, line) {
   client.authenticated = true;
   client.login = String(hello.login ?? '?');
   client.server = String(hello.server ?? '?');
+  client.id = String(hello.id ?? '').trim().toUpperCase();
   clearTimeout(client.authTimer);
-  log(`EA ${client.login}@${client.server} đã kết nối`);
+  log(`EA ${client.id ? `[${client.id}] ` : ''}${client.login}@${client.server} đã kết nối`);
   sendLine(client.socket, 'AUTH_OK');
 }
 
@@ -48,7 +49,7 @@ function onConnection(socket) {
   socket.setKeepAlive(true, 15_000);
   socket.setNoDelay(true);
 
-  const client = { socket, authenticated: false, buffer: '', login: null, server: null, lastSeenAt: Date.now() };
+  const client = { socket, authenticated: false, buffer: '', login: null, server: null, id: '', lastSeenAt: Date.now() };
   client.authTimer = setTimeout(() => {
     if (client.authenticated) return;
     sendLine(socket, 'AUTH_FAILED');
@@ -97,11 +98,14 @@ export function startBridge() {
   }, HEARTBEAT_MS).unref();
 }
 
-// Gửi các dòng lệnh tới mọi EA đã xác thực. Trả về số EA nhận được.
-export function broadcast(lines) {
+// EA khớp target (id EA_ID hoặc số tài khoản), không có target = mọi EA
+const matches = (c, target) => !target || c.id === target || c.login === target;
+
+// Gửi các dòng lệnh tới mọi EA đã xác thực (hoặc chỉ EA khớp target). Trả về số EA nhận được.
+export function broadcast(lines, target = null) {
   let delivered = 0;
   for (const c of clients) {
-    if (!c.authenticated || c.socket.destroyed || !c.socket.writable) continue;
+    if (!c.authenticated || c.socket.destroyed || !c.socket.writable || !matches(c, target)) continue;
     // write() trả false chỉ là đầy buffer, dữ liệu vẫn được xếp hàng gửi
     for (const line of lines) sendLine(c.socket, line);
     delivered++;
@@ -110,5 +114,5 @@ export function broadcast(lines) {
 }
 
 export function listClients() {
-  return [...clients].filter((c) => c.authenticated).map((c) => `${c.login}@${c.server}`);
+  return [...clients].filter((c) => c.authenticated).map((c) => `${c.id ? `[${c.id}] ` : ''}${c.login}@${c.server}`);
 }

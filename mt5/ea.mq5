@@ -1,5 +1,5 @@
 #property strict
-#property version "6.30"
+#property version "6.31"
 
 // Nhận lệnh từ bot Telegram (repo fx, src/bridge/tcp.js) qua TCP.
 // Mỗi dòng là một JSON phẳng:
@@ -20,6 +20,8 @@ CTrade trade;
 input string SOCKET_HOST          = "127.0.0.1";
 input int    SOCKET_PORT          = 3002;
 input string SOCKET_TOKEN         = "CHANGE_ME";
+// Id của EA này (chữ/số). Lệnh có hậu tố "@<id>" chỉ tới EA có id trùng (hoặc số tài khoản trùng); không hậu tố = mọi EA.
+input string EA_ID                = "";
 input int    SOCKET_TIMER_MS      = 100;
 input int    RECONNECT_SECONDS    = 3;
 input long   MAGIC                = 2501153001;
@@ -453,10 +455,11 @@ bool ConnectSignalSocket()
    }
 
    string hello = StringFormat(
-      "{\"type\":\"HELLO\",\"token\":\"%s\",\"login\":%I64d,\"server\":\"%s\"}",
+      "{\"type\":\"HELLO\",\"token\":\"%s\",\"login\":%I64d,\"server\":\"%s\",\"id\":\"%s\"}",
       SOCKET_TOKEN,
       (long)AccountInfoInteger(ACCOUNT_LOGIN),
-      AccountInfoString(ACCOUNT_SERVER));
+      AccountInfoString(ACCOUNT_SERVER),
+      EA_ID);
 
    if(!SendSocketLine(hello))
       return false;

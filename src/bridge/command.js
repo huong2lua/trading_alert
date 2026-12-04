@@ -13,6 +13,8 @@ import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 //   BTC BUY 95000 SL 94200 TP 97000 R25 | EURUSD SELL 1.0852 SL 1.087 R20 | BTC SL 94500 | EU CLOSE BUY
 // Tiền tố ALL = mọi cặp trên tài khoản, chỉ dùng với CLOSE [BUY|SELL], CANCEL, BE:
 //   ALL CLOSE | ALL CLOSE SELL | ALL CANCEL | ALL BE   (BE dùng beOffset riêng từng cặp)
+// Hậu tố @<id> (tuỳ chọn) = chỉ gửi tới EA có EA_ID hoặc số tài khoản trùng; không ghi = mọi EA:
+//   BUY 4152.35 SL 4146.15 R25 @B | BTC SL 94500 @B | ALL CLOSE @B
 const NUM = '(\\d+(?:\\.\\d+)?)';
 
 const pick = (text, key) => {
@@ -36,14 +38,25 @@ export function resolveSymbol(token) {
 const symPrefix = (sym) => (sym === BRIDGE_DEFAULT_SYMBOL ? '' : `${BRIDGE_SYMBOLS[sym].aliases[0] ?? sym} `);
 const symDigits = (sym) => BRIDGE_SYMBOLS[sym]?.digits ?? 2;
 
-// Trả về null nếu không phải lệnh, { error } nếu sai, còn lại là lệnh đã kiểm tra (luôn có sym)
+// Trả về null nếu không phải lệnh, { error } nếu sai, còn lại là lệnh đã kiểm tra
+// (luôn có sym, có target khi lệnh kết thúc bằng @<id>)
 export function parseCommand(raw) {
-  let text = String(raw ?? '')
+  const text = String(raw ?? '')
     .trim()
     .toUpperCase()
     .replace(/(\d),(\d)/g, '$1.$2') // 4146,15 -> 4146.15
     .replace(/\s+/g, ' ');
   if (!text) return null;
+
+  const at = text.match(/^(.*?) ?@(\S*)$/);
+  if (!at) return parseTargetless(text);
+  const cmd = parseTargetless(at[1]);
+  if (!cmd || cmd.error) return cmd;
+  if (!/^[A-Z0-9_-]{1,32}$/.test(at[2])) return { error: `Id EA không hợp lệ: @${at[2]} (chỉ chữ/số, vd @B)` };
+  return { ...cmd, target: at[2] };
+}
+
+function parseTargetless(text) {
 
   let sym = BRIDGE_DEFAULT_SYMBOL;
   if (!KEYWORD.test(text)) {
@@ -138,7 +151,8 @@ export function toEaLines(cmd, id = Date.now().toString(36)) {
 // Mô tả ngắn để bot trả lời
 export function describe(cmd) {
   const sym = cmd.sym && cmd.sym !== BRIDGE_DEFAULT_SYMBOL ? `${cmd.sym} ` : '';
-  return sym + describeBody(cmd);
+  const target = cmd.target ? ` → @${cmd.target}` : '';
+  return sym + describeBody(cmd) + target;
 }
 
 function describeBody(cmd) {
@@ -159,7 +173,9 @@ function describeBody(cmd) {
 const R_LEVELS = [1, 2, 3, 5];
 
 export function orderKeyboard(cmd) {
+  const suf = cmd.target ? ` @${cmd.target}` : ''; // dán lại vẫn chỉ tới đúng EA
   const copy = (text, value) => ({ text, copy_text: { text: String(value) } });
+  const cmdCopy = (text, value) => copy(text, `${value}${suf}`);
   const dir = cmd.side === 'BUY' ? 1 : -1;
   const sym = cmd.sym ?? BRIDGE_DEFAULT_SYMBOL;
   const pre = symPrefix(sym); // "BTC " => dán lại vẫn đúng cặp
@@ -170,14 +186,14 @@ export function orderKeyboard(cmd) {
     const dist = Math.abs(entry - cmd.sl);
     const [r1, r2, r3, r5] = R_LEVELS.map((n) => round(entry + dir * n * dist, d));
     const first = [copy(`📥 E${i + 1} ${entry}`, entry)];
-    if (cmd.tp !== null) first.push(copy(`🎯 TP ${cmd.tp}`, `${pre}TP ${cmd.tp}`));
+    if (cmd.tp !== null) first.push(cmdCopy(`🎯 TP ${cmd.tp}`, `${pre}TP ${cmd.tp}`));
     rows.push(
       first,
-      [copy(`1R ${r1}`, `${pre}TP ${r1}`), copy(`2R ${r2}`, `${pre}TP ${r2}`)],
-      [copy(`3R ${r3}`, `${pre}TP ${r3}`), copy(`5R ${r5}`, `${pre}TP ${r5}`)],
+      [cmdCopy(`1R ${r1}`, `${pre}TP ${r1}`), cmdCopy(`2R ${r2}`, `${pre}TP ${r2}`)],
+      [cmdCopy(`3R ${r3}`, `${pre}TP ${r3}`), cmdCopy(`5R ${r5}`, `${pre}TP ${r5}`)],
     );
   });
 
-  rows.push([copy(`🛑 SL ${cmd.sl}`, `${pre}SL ${cmd.sl}`)]);
+  rows.push([cmdCopy(`🛑 SL ${cmd.sl}`, `${pre}SL ${cmd.sl}`)]);
   return { inline_keyboard: rows };
 }
