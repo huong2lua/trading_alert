@@ -40,3 +40,18 @@ export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (ph
 // ===== /liq: phiên New York (giờ America/New_York, tự theo DST) =====
 export const NY_SESSION_START = 8; // 08:00 NY
 export const NY_SESSION_END = 17; // 17:00 NY
+// ===== Bridge: các cặp được phép bắn lệnh =====
+// Lệnh có tiền tố cặp: "BTC BUY 95000 SL 94200 R25", "EU SL 1.0830". Không ghi => BRIDGE_DEFAULT_SYMBOL.
+// key = tên gửi EA (EA tự dò hậu tố broker: BTCUSDm, EURUSD.c, ...). digits: làm tròn nút copy. beOffset: đơn vị giá.
+export const BRIDGE_SYMBOLS = {
+  XAUUSD: { aliases: ['XAU', 'GOLD'], digits: 2, beOffset: 0.1 },
+  BTCUSD: { aliases: ['BTC'], digits: 2, beOffset: 10 },
+  EURUSD: { aliases: ['EU'], digits: 5, beOffset: 0.0001 },
+  GBPUSD: { aliases: ['GU'], digits: 5, beOffset: 0.0001 },
+  USDJPY: { aliases: ['UJ'], digits: 3, beOffset: 0.01 },
+  AUDUSD: { aliases: ['AU'], digits: 5, beOffset: 0.0001 },
+  USDCAD: { aliases: ['UCAD'], digits: 5, beOffset: 0.0001 },
+  USDCHF: { aliases: ['UCHF'], digits: 5, beOffset: 0.0001 },
+  NZDUSD: { aliases: ['NU'], digits: 5, beOffset: 0.0001 },
+};
+export const BRIDGE_DEFAULT_SYMBOL = 'XAUUSD';

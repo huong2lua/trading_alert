@@ -1,12 +1,14 @@
 #property strict
-#property version "6.20"
+#property version "6.30"
 
 // Nhận lệnh từ bot Telegram (repo fx, src/bridge/tcp.js) qua TCP.
 // Mỗi dòng là một JSON phẳng:
-//   {"id":"m3k9x-1","type":"BUY","entry":4147.47,"sl":4140.15,"tp":4161.11,"risk":12.5,"exp":240}
+//   {"id":"m3k9x-1","sym":"XAUUSD","type":"BUY","entry":4147.47,"sl":4140.15,"tp":4161.11,"risk":12.5,"exp":240}
 //   exp = thời hạn LIMIT (phút) do server gửi, 0 hoặc thiếu = GTC. Mặc định đổi bằng /exp trên Telegram.
-//   {"type":"SL","price":4146.15}  {"type":"TP","price":4164.75}  {"type":"BE"}  {"type":"CANCEL"}
-//   {"type":"CLOSE","side":"ALL"|"BUY"|"SELL"}
+//   {"sym":"BTCUSD","type":"SL","price":94500}  {"type":"TP","price":4164.75}  {"sym":"EURUSD","type":"BE","offset":0.0001}
+//   {"type":"CANCEL"}  {"type":"CLOSE","side":"ALL"|"BUY"|"SELL"}
+//   sym = tên chuẩn (XAUUSD, BTCUSD, EURUSD...), EA tự dò tên thật của broker (BTCUSDm, EURUSD.c...).
+//   Thiếu sym = vàng. offset = khoảng BE theo giá, thiếu = BE_OFFSET_PRICE.
 
 #include <Trade/Trade.mqh>
 
@@ -24,6 +26,7 @@ input long   MAGIC                = 2501153001;
 input string COMMENT_TXT          = "";
 input bool   DEBUG_LOG            = false;
 
+// Khoảng BE (đơn vị giá) khi server không gửi offset. Server gửi offset riêng cho từng cặp.
 input double BE_OFFSET_PRICE      = 0.1;
 
 // Chốt chặn tại tài khoản: risk (USD) trong lệnh lớn hơn mức này => bỏ lệnh. 0 = không chặn.
@@ -32,12 +35,16 @@ input double MAX_RISK_MONEY       = 100;
 // Hệ số quy USD sang tiền tệ tài khoản. 0 = tự nhận (USC / cent -> 100, còn lại 1).
 input double RISK_CURRENCY_FACTOR = 0;
 
-// Lệnh CANCEL: false = hủy MỌI lệnh Buy/Sell Limit trên vàng (kể cả đặt tay).
+// Lệnh CANCEL: false = hủy MỌI lệnh Buy/Sell Limit trên cặp được chỉ định (kể cả đặt tay).
 // true = chỉ hủy lệnh Limit do EA này đặt (đúng MAGIC).
 input bool   CANCEL_ONLY_OWN_ORDERS = false;
 
-// Lệnh CLOSE: false = đóng MỌI position trên vàng (kể cả vào tay). true = chỉ position đúng MAGIC.
+// Lệnh CLOSE: false = đóng MỌI position trên cặp được chỉ định (kể cả vào tay). true = chỉ position đúng MAGIC.
 input bool   CLOSE_ONLY_OWN_POSITIONS = false;
+
+// false = cho phép đổi chart sang cặp khác (EA chỉ tự chuyển chart khi symbol của chart không dùng được).
+// true = luôn ép chart về vàng như trước.
+input bool   FORCE_GOLD_CHART = false;
 
 //================ SYMBOL CANDIDATES =================//
 
@@ -56,6 +63,10 @@ datetime g_last_connect_attempt = 0;
 datetime g_last_heartbeat       = 0;
 datetime g_last_symbol_attempt  = 0;
 string   g_trade_symbol         = "";
+
+// Cache symbol khác vàng: tên chuẩn (BTCUSD) -> tên thật của broker (BTCUSDm)
+string   g_sym_base[];
+string   g_sym_real[];
 
 bool     g_chart_recovering     = false;
 bool     g_pending_chart        = false;
@@ -117,7 +128,7 @@ bool TrySelect(const string symbol)
    return false;
 }
 
-// Lệnh luôn là vàng. EA tự dò symbol vàng của broker hiện tại.
+// Vàng là cặp mặc định (lệnh không có sym). EA tự dò symbol vàng của broker hiện tại.
 string ResolveGoldSymbol()
 {
    for(int i = 0; i < ArraySize(GOLD_CANDIDATES); i++)
@@ -143,6 +154,75 @@ string ResolveGoldSymbol()
                     AccountInfoString(ACCOUNT_SERVER)));
 
    return "";
+}
+
+// Tên chuẩn từ server -> symbol thật của broker. Rỗng / XAUUSD = vàng (g_trade_symbol).
+// Cặp khác: thử đúng tên, rồi quét mọi symbol của broker lấy cái đầu tiên bắt đầu bằng tên chuẩn.
+string ResolveSymbolFor(string base)
+{
+   base = ToUpperCopy(Trim(base));
+
+   if(base == "" || base == "XAUUSD")
+   {
+      if(!IsUsableSymbol(g_trade_symbol))
+         g_trade_symbol = ResolveGoldSymbol();
+
+      return g_trade_symbol;
+   }
+
+   for(int i = 0; i < ArraySize(g_sym_base); i++)
+   {
+      if(g_sym_base[i] != base)
+         continue;
+
+      if(IsUsableSymbol(g_sym_real[i]))
+         return g_sym_real[i];
+
+      break;
+   }
+
+   string found = "";
+
+   if(TrySelect(base))
+      found = base;
+   else
+   {
+      int total = SymbolsTotal(false);
+
+      for(int i = 0; i < total && found == ""; i++)
+      {
+         string symbol = SymbolName(i, false);
+
+         if(StringFind(ToUpperCopy(symbol), base) == 0 && TrySelect(symbol))
+            found = symbol;
+      }
+   }
+
+   if(found == "")
+   {
+      Info(StringFormat("SYMBOL NOT FOUND | %s | company=%s", base, AccountInfoString(ACCOUNT_COMPANY)));
+      return "";
+   }
+
+   int n = ArraySize(g_sym_base);
+   int idx = n;
+
+   for(int i = 0; i < n; i++)
+      if(g_sym_base[i] == base)
+         idx = i;
+
+   if(idx == n)
+   {
+      ArrayResize(g_sym_base, n + 1);
+      ArrayResize(g_sym_real, n + 1);
+   }
+
+   g_sym_base[idx] = base;
+   g_sym_real[idx] = found;
+
+   Log(StringFormat("SYMBOL RESOLVED | %s -> %s", base, found));
+
+   return found;
 }
 
 //================ CHART SYMBOL =================//
@@ -547,9 +627,41 @@ bool IsLevelValid(const string symbol,
 
 //================ SL / TP / BE ALL =================//
 
-// type: "SL" | "TP" | "BE". Áp cho mọi position đang mở trên vàng;
+// type: "SL" | "TP" | "BE". Áp cho mọi position đang mở trên symbol;
 // position nào mà mức này nằm sai phía thì bỏ qua.
-int ApplyLevel(const string type, const double requestedPrice)
+// Lệnh "ALL BE": tìm offset BE cho symbol của position theo bases/off_<CẶP> trong JSON.
+// Vàng (g_trade_symbol) = XAUUSD; cặp khác: base đầu tiên mà tên symbol bắt đầu bằng nó.
+bool BeOffsetForSymbol(const string posSymbol, const string json, double &offset)
+{
+   string base = "";
+
+   if(posSymbol != "" && posSymbol == g_trade_symbol)
+      base = "XAUUSD";
+   else
+   {
+      string upper = ToUpperCopy(posSymbol);
+      string bases[];
+      int n = StringSplit(GetString(json, "bases"), ',', bases);
+
+      for(int i = 0; i < n && base == ""; i++)
+      {
+         string b = ToUpperCopy(Trim(bases[i]));
+
+         if(b != "" && StringFind(upper, b) == 0)
+            base = b;
+      }
+   }
+
+   if(base == "" || StringFind(json, "\"off_" + base + "\"") < 0)
+      return false;
+
+   offset = GetDouble(json, "off_" + base);
+   return true;
+}
+
+// symbol rỗng = mọi cặp (lệnh ALL). allJson: JSON gốc của "ALL BE" để lấy offset từng cặp.
+int ApplyLevel(const string type, const double requestedPrice, const string symbol, const double beOffset,
+               const string allJson = "")
 {
    bool isBE = (type == "BE");
    bool isSL = (type == "SL");
@@ -558,22 +670,14 @@ int ApplyLevel(const string type, const double requestedPrice)
    if(!isBE && !isSL && !isTP)
       return 0;
 
-   if(g_trade_symbol == "")
-   {
-      Info(type + " FAILED | chưa tìm được symbol vàng của broker");
-      return 0;
-   }
-
    if(!isBE && requestedPrice <= 0.0)
    {
       Info(StringFormat("%s FAILED | giá không hợp lệ=%.5f", type, requestedPrice));
       return 0;
    }
 
-   string symbol    = g_trade_symbol;
-   int    digits    = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
-   double halfPoint = SymbolInfoDouble(symbol, SYMBOL_POINT) * 0.5;
-   bool   touchesSL = (isBE || isSL);
+   bool   allSymbols = (symbol == "");
+   bool   touchesSL  = (isBE || isSL);
 
    int modifiedCount  = 0;
    int totalPositions = PositionsTotal();
@@ -585,8 +689,21 @@ int ApplyLevel(const string type, const double requestedPrice)
       if(ticket == 0 || !PositionSelectByTicket(ticket))
          continue;
 
-      if(PositionGetString(POSITION_SYMBOL) != symbol)
+      string posSymbol = PositionGetString(POSITION_SYMBOL);
+
+      if(!allSymbols && posSymbol != symbol)
          continue;
+
+      double offset = beOffset;
+
+      if(isBE && allSymbols && !BeOffsetForSymbol(posSymbol, allJson, offset))
+      {
+         Info(StringFormat("BE SKIP | ticket=%I64u | %s | không rõ offset", ticket, posSymbol));
+         continue;
+      }
+
+      int    digits    = (int)SymbolInfoInteger(posSymbol, SYMBOL_DIGITS);
+      double halfPoint = SymbolInfoDouble(posSymbol, SYMBOL_POINT) * 0.5;
 
       ENUM_POSITION_TYPE side = (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE);
 
@@ -604,8 +721,8 @@ int ApplyLevel(const string type, const double requestedPrice)
          double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
 
          target = (side == POSITION_TYPE_BUY)
-                  ? openPrice + BE_OFFSET_PRICE
-                  : openPrice - BE_OFFSET_PRICE;
+                  ? openPrice + offset
+                  : openPrice - offset;
       }
 
       target = NormalizeDouble(target, digits);
@@ -625,10 +742,10 @@ int ApplyLevel(const string type, const double requestedPrice)
             continue;
       }
 
-      if(!IsLevelValid(symbol, side, touchesSL, target, currentPrice, !isBE))
+      if(!IsLevelValid(posSymbol, side, touchesSL, target, currentPrice, !isBE))
       {
-         Log(StringFormat("%s SKIP | ticket=%I64u | %s | mức=%.*f | giá=%.*f",
-                          type, ticket, side == POSITION_TYPE_BUY ? "BUY" : "SELL",
+         Log(StringFormat("%s SKIP | ticket=%I64u | %s %s | mức=%.*f | giá=%.*f",
+                          type, ticket, posSymbol, side == POSITION_TYPE_BUY ? "BUY" : "SELL",
                           digits, target, digits, currentPrice));
          continue;
       }
@@ -652,24 +769,19 @@ int ApplyLevel(const string type, const double requestedPrice)
       modifiedCount++;
    }
 
-   Info(StringFormat("%s ALL | price=%.*f | modified=%d", type, digits, requestedPrice, modifiedCount));
+   int logDigits = allSymbols ? 5 : (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+
+   Info(StringFormat("%s ALL | symbol=%s | price=%.*f | modified=%d",
+                     type, allSymbols ? "ALL" : symbol, logDigits, requestedPrice, modifiedCount));
 
    return modifiedCount;
 }
 
 //================ CANCEL =================//
 
-// Chỉ hủy Buy Limit / Sell Limit trên vàng. Lệnh Stop, Stop Limit giữ nguyên.
-int CancelPendingOrders()
+// Chỉ hủy Buy Limit / Sell Limit trên symbol (rỗng = mọi cặp). Lệnh Stop, Stop Limit giữ nguyên.
+int CancelPendingOrders(const string symbol)
 {
-   string symbol = g_trade_symbol;
-
-   if(symbol == "")
-   {
-      Info("CANCEL FAILED | chưa tìm được symbol vàng của broker");
-      return 0;
-   }
-
    int cancelled = 0;
    int failed    = 0;
 
@@ -680,7 +792,7 @@ int CancelPendingOrders()
       if(ticket == 0 || !OrderSelect(ticket))
          continue;
 
-      if(OrderGetString(ORDER_SYMBOL) != symbol)
+      if(symbol != "" && OrderGetString(ORDER_SYMBOL) != symbol)
          continue;
 
       if(CANCEL_ONLY_OWN_ORDERS && OrderGetInteger(ORDER_MAGIC) != MAGIC)
@@ -705,24 +817,16 @@ int CancelPendingOrders()
    }
 
    Info(StringFormat("CANCEL | symbol=%s | ownOnly=%d | cancelled=%d | failed=%d",
-                     symbol, (int)CANCEL_ONLY_OWN_ORDERS, cancelled, failed));
+                     symbol == "" ? "ALL" : symbol, (int)CANCEL_ONLY_OWN_ORDERS, cancelled, failed));
 
    return cancelled;
 }
 
 //================ CLOSE =================//
 
-// side: "BUY" | "SELL" | còn lại = đóng cả hai chiều.
-int ClosePositions(const string side)
+// side: "BUY" | "SELL" | còn lại = đóng cả hai chiều. symbol rỗng = mọi cặp.
+int ClosePositions(const string side, const string symbol)
 {
-   string symbol = g_trade_symbol;
-
-   if(symbol == "")
-   {
-      Info("CLOSE FAILED | chưa tìm được symbol vàng của broker");
-      return 0;
-   }
-
    bool onlyBuy  = (side == "BUY");
    bool onlySell = (side == "SELL");
 
@@ -736,7 +840,7 @@ int ClosePositions(const string side)
       if(ticket == 0 || !PositionSelectByTicket(ticket))
          continue;
 
-      if(PositionGetString(POSITION_SYMBOL) != symbol)
+      if(symbol != "" && PositionGetString(POSITION_SYMBOL) != symbol)
          continue;
 
       if(CLOSE_ONLY_OWN_POSITIONS && PositionGetInteger(POSITION_MAGIC) != MAGIC)
@@ -761,7 +865,7 @@ int ClosePositions(const string side)
    }
 
    Info(StringFormat("CLOSE | side=%s | symbol=%s | ownOnly=%d | closed=%d | failed=%d",
-                     (onlyBuy || onlySell) ? side : "ALL", symbol,
+                     (onlyBuy || onlySell) ? side : "ALL", symbol == "" ? "ALL" : symbol,
                      (int)CLOSE_ONLY_OWN_POSITIONS, closed, failed));
 
    return closed;
@@ -883,7 +987,7 @@ bool PlaceLimit(const bool isBuy,
 
 // BUY/SELL: đặt LIMIT tại entry. Nếu giá đã đi qua entry theo hướng có lợi
 // (BUY: Ask <= entry, SELL: Bid >= entry) thì vào MARKET, lot tính lại theo giá khớp.
-void PlaceSignalOrder(const bool isBuy, const string json)
+void PlaceSignalOrder(const bool isBuy, const string json, const string symbol)
 {
    string id    = GetString(json, "id");
    string side  = isBuy ? "BUY" : "SELL";
@@ -905,11 +1009,9 @@ void PlaceSignalOrder(const bool isBuy, const string json)
       return;
    }
 
-   string symbol = g_trade_symbol;
-
-   if(symbol == "" || !SymbolSelect(symbol, true))
+   if(!SymbolSelect(symbol, true))
    {
-      Info(StringFormat("REJECTED | id=%s | chưa tìm được symbol vàng của broker", id));
+      Info(StringFormat("REJECTED | id=%s | không chọn được symbol %s", id, symbol));
       return;
    }
 
@@ -991,19 +1093,56 @@ void ProcessSignalJson(string json)
       return;
 
    string type = ToUpperCopy(Trim(GetString(json, "type")));
+   string base = GetString(json, "sym");
+
+   if(type != "BUY" && type != "SELL" && type != "SL" && type != "TP" &&
+      type != "BE" && type != "CANCEL" && type != "CLOSE")
+   {
+      Info("UNSUPPORTED | " + json);
+      return;
+   }
+
+   // Tiền tố ALL: CLOSE / CANCEL / BE trên mọi cặp (symbol rỗng).
+   bool allSymbols = (ToUpperCopy(Trim(base)) == "ALL");
+
+   if(allSymbols)
+   {
+      if(type != "CLOSE" && type != "CANCEL" && type != "BE")
+      {
+         Info(StringFormat("REJECTED | %s | ALL chỉ dùng với CLOSE, CANCEL, BE | %s", type, json));
+         return;
+      }
+
+      if(type == "BE")
+         ApplyLevel(type, 0.0, "", 0.0, json);
+      else if(type == "CANCEL")
+         CancelPendingOrders("");
+      else
+         ClosePositions(ToUpperCopy(Trim(GetString(json, "side"))), "");
+
+      return;
+   }
+
+   string symbol = ResolveSymbolFor(base);
+
+   if(symbol == "")
+   {
+      Info(StringFormat("REJECTED | %s | không tìm thấy symbol %s trên broker | %s",
+                        type, base == "" ? "XAUUSD" : base, json));
+      return;
+   }
 
    if(type == "BUY" || type == "SELL")
-      PlaceSignalOrder(type == "BUY", json);
+      PlaceSignalOrder(type == "BUY", json, symbol);
    else if(type == "SL" || type == "TP")
-      ApplyLevel(type, GetDouble(json, "price"));
+      ApplyLevel(type, GetDouble(json, "price"), symbol, 0.0);
    else if(type == "BE")
-      ApplyLevel(type, 0.0);
+      ApplyLevel(type, 0.0, symbol,
+                 StringFind(json, "\"offset\"") >= 0 ? GetDouble(json, "offset") : BE_OFFSET_PRICE);
    else if(type == "CANCEL")
-      CancelPendingOrders();
-   else if(type == "CLOSE")
-      ClosePositions(ToUpperCopy(Trim(GetString(json, "side"))));
+      CancelPendingOrders(symbol);
    else
-      Info("UNSUPPORTED | " + json);
+      ClosePositions(ToUpperCopy(Trim(GetString(json, "side"))), symbol);
 }
 
 //================ INIT / DEINIT =================//
@@ -1045,7 +1184,7 @@ int OnInit()
    g_last_login   = (long)AccountInfoInteger(ACCOUNT_LOGIN);
    g_trade_symbol = ResolveGoldSymbol();
 
-   g_pending_chart = true;
+   g_pending_chart = FORCE_GOLD_CHART;
    SyncChartSymbol();
 
    EventKillTimer();
@@ -1072,7 +1211,10 @@ int OnInit()
 void OnDeinit(const int reason)
 {
    EventKillTimer();
-   CloseSignalSocket("EA deinit");
+
+   // Đổi symbol/timeframe: EA không bị unload, giữ socket để khỏi mất kết nối với server.
+   if(reason != REASON_CHARTCHANGE)
+      CloseSignalSocket("EA deinit");
 
    Log(StringFormat("DEINIT | reason=%d", reason));
 }
@@ -1104,8 +1246,10 @@ void OnTimer()
 
       g_trade_symbol         = "";
       g_last_symbol_attempt  = 0;
+      ArrayResize(g_sym_base, 0);
+      ArrayResize(g_sym_real, 0);
       g_last_connect_attempt = 0;
-      g_pending_chart        = true;
+      g_pending_chart        = FORCE_GOLD_CHART;
 
       CloseSignalSocket("account changed");
 

@@ -1,5 +1,6 @@
 import { round } from '../utils.js';
 import { getExpMin, validExp, normExp, EXP_MAX } from '../settings.js';
+import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 
 // Cú pháp lệnh gửi vào bot (không phân biệt hoa/thường):
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25
@@ -8,6 +9,10 @@ import { getExpMin, validExp, normExp, EXP_MAX } from '../settings.js';
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60     (LIMIT hết hạn sau 60 phút, EXP0 = GTC;
 //                                                    không ghi => lấy mặc định /exp)
 //   SL 4146.15 | TP 4164.75 | BE | CANCEL | CLOSE [BUY|SELL]
+// Tiền tố cặp (tuỳ chọn, xem BRIDGE_SYMBOLS trong config): không ghi = vàng.
+//   BTC BUY 95000 SL 94200 TP 97000 R25 | EURUSD SELL 1.0852 SL 1.087 R20 | BTC SL 94500 | EU CLOSE BUY
+// Tiền tố ALL = mọi cặp trên tài khoản, chỉ dùng với CLOSE [BUY|SELL], CANCEL, BE:
+//   ALL CLOSE | ALL CLOSE SELL | ALL CANCEL | ALL BE   (BE dùng beOffset riêng từng cặp)
 const NUM = '(\\d+(?:\\.\\d+)?)';
 
 const pick = (text, key) => {
@@ -15,14 +20,52 @@ const pick = (text, key) => {
   return m ? Number(m[1]) : null;
 };
 
-// Trả về null nếu không phải lệnh, { error } nếu sai, còn lại là lệnh đã kiểm tra
+const KEYWORD = /^(BUY|SELL|SL|TP|BE|CANCEL|CLOSE)\b/;
+
+export const ALL_SYMBOL = 'ALL';
+const ALL_KINDS = ['CLOSE', 'CANCEL', 'BE'];
+
+// Tên đầy đủ hoặc alias -> key trong BRIDGE_SYMBOLS, không có => null
+export function resolveSymbol(token) {
+  const t = String(token ?? '').toUpperCase();
+  if (BRIDGE_SYMBOLS[t]) return t;
+  return Object.keys(BRIDGE_SYMBOLS).find((k) => BRIDGE_SYMBOLS[k].aliases.includes(t)) ?? null;
+}
+
+// Tiền tố ngắn để ghi trên nút copy (alias đầu tiên), vàng thì không cần
+const symPrefix = (sym) => (sym === BRIDGE_DEFAULT_SYMBOL ? '' : `${BRIDGE_SYMBOLS[sym].aliases[0] ?? sym} `);
+const symDigits = (sym) => BRIDGE_SYMBOLS[sym]?.digits ?? 2;
+
+// Trả về null nếu không phải lệnh, { error } nếu sai, còn lại là lệnh đã kiểm tra (luôn có sym)
 export function parseCommand(raw) {
-  const text = String(raw ?? '')
+  let text = String(raw ?? '')
     .trim()
     .toUpperCase()
     .replace(/(\d),(\d)/g, '$1.$2') // 4146,15 -> 4146.15
     .replace(/\s+/g, ' ');
   if (!text) return null;
+
+  let sym = BRIDGE_DEFAULT_SYMBOL;
+  if (!KEYWORD.test(text)) {
+    const [first, ...rest] = text.split(' ');
+    const restText = rest.join(' ');
+    if (!KEYWORD.test(restText)) return null; // không phải lệnh
+    if (first === ALL_SYMBOL) {
+      const cmd = parseBody(restText);
+      if (!cmd || cmd.error) return cmd;
+      if (!ALL_KINDS.includes(cmd.kind)) return { error: 'ALL chỉ dùng với CLOSE [BUY|SELL], CANCEL, BE' };
+      return { ...cmd, sym: ALL_SYMBOL };
+    }
+    sym = resolveSymbol(first);
+    if (!sym) return { error: `Không hỗ trợ cặp ${first} (có: ${Object.keys(BRIDGE_SYMBOLS).join(', ')})` };
+    text = restText;
+  }
+
+  const cmd = parseBody(text);
+  return cmd && !cmd.error ? { ...cmd, sym } : cmd;
+}
+
+function parseBody(text) {
 
   if (text === 'BE') return { kind: 'BE' };
   if (text === 'CANCEL') return { kind: 'CANCEL' };
@@ -65,11 +108,13 @@ function parseOrder(side, text) {
 
 // Mỗi phần tử là một dòng JSON phẳng gửi EA
 export function toEaLines(cmd, id = Date.now().toString(36)) {
+  const sym = cmd.sym ?? BRIDGE_DEFAULT_SYMBOL;
   if (cmd.kind === 'order') {
     const risk = round(cmd.risk / cmd.entries.length, 2);
     const exp = cmd.exp ?? getExpMin(); // không ghi EXP => server điền mặc định
     return cmd.entries.map((entry, i) => ({
       id: `${id}-${i + 1}`,
+      sym,
       type: cmd.side,
       entry,
       sl: cmd.sl,
@@ -78,22 +123,34 @@ export function toEaLines(cmd, id = Date.now().toString(36)) {
       exp, // phút, 0 = GTC
     }));
   }
-  if (cmd.kind === 'SL' || cmd.kind === 'TP') return [{ type: cmd.kind, price: cmd.price }];
-  if (cmd.kind === 'CLOSE') return [{ type: 'CLOSE', side: cmd.side ?? 'ALL' }];
-  return [{ type: cmd.kind }];
+  if (cmd.kind === 'SL' || cmd.kind === 'TP') return [{ sym, type: cmd.kind, price: cmd.price }];
+  if (cmd.kind === 'CLOSE') return [{ sym, type: 'CLOSE', side: cmd.side ?? 'ALL' }];
+  if (cmd.kind === 'BE' && sym === ALL_SYMBOL) {
+    // JSON phẳng: danh sách cặp + offset từng cặp (off_<CẶP>), EA tự chọn theo symbol của position
+    const line = { sym, type: 'BE', bases: Object.keys(BRIDGE_SYMBOLS).join(',') };
+    for (const [k, v] of Object.entries(BRIDGE_SYMBOLS)) line[`off_${k}`] = v.beOffset;
+    return [line];
+  }
+  if (cmd.kind === 'BE') return [{ sym, type: 'BE', offset: BRIDGE_SYMBOLS[sym]?.beOffset ?? 0 }];
+  return [{ sym, type: cmd.kind }];
 }
 
 // Mô tả ngắn để bot trả lời
 export function describe(cmd) {
+  const sym = cmd.sym && cmd.sym !== BRIDGE_DEFAULT_SYMBOL ? `${cmd.sym} ` : '';
+  return sym + describeBody(cmd);
+}
+
+function describeBody(cmd) {
   if (cmd.kind === 'order') {
     const n = cmd.entries.length;
-    const tp = cmd.tp === null ? ' · không TP' : '';
+    const tp = cmd.tp === null ? ' · X TP' : '';
     const expVal = cmd.exp ?? getExpMin();
     const exp = `${expVal > 0 ? `Hết hạn: ${expVal}p` : 'GTC'}${cmd.exp === null ? ' (mặc định)' : ''}`;
     return `${cmd.side} ${cmd.entries.join(' - ')}${n > 1 ? ` (${n} lệnh)` : ''} · SL ${cmd.sl}${tp} · ${cmd.risk}$\n${exp}`;
   }
   if (cmd.kind === 'SL' || cmd.kind === 'TP') return `${cmd.kind} all ${cmd.price}`;
-  if (cmd.kind === 'CLOSE') return `CLOSE ${cmd.side ?? 'all'}`;
+  if (cmd.kind === 'CLOSE') return cmd.side ? `CLOSE ${cmd.side}` : cmd.sym === ALL_SYMBOL ? 'CLOSE' : 'CLOSE all';
   return cmd.kind;
 }
 
@@ -104,20 +161,23 @@ const R_LEVELS = [1, 2, 3, 5];
 export function orderKeyboard(cmd) {
   const copy = (text, value) => ({ text, copy_text: { text: String(value) } });
   const dir = cmd.side === 'BUY' ? 1 : -1;
+  const sym = cmd.sym ?? BRIDGE_DEFAULT_SYMBOL;
+  const pre = symPrefix(sym); // "BTC " => dán lại vẫn đúng cặp
+  const d = symDigits(sym);
   const rows = [];
 
   cmd.entries.forEach((entry, i) => {
     const dist = Math.abs(entry - cmd.sl);
-    const [r1, r2, r3, r5] = R_LEVELS.map((n) => round(entry + dir * n * dist));
+    const [r1, r2, r3, r5] = R_LEVELS.map((n) => round(entry + dir * n * dist, d));
     const first = [copy(`📥 E${i + 1} ${entry}`, entry)];
-    if (cmd.tp !== null) first.push(copy(`🎯 TP ${cmd.tp}`, `TP ${cmd.tp}`));
+    if (cmd.tp !== null) first.push(copy(`🎯 TP ${cmd.tp}`, `${pre}TP ${cmd.tp}`));
     rows.push(
       first,
-      [copy(`1R ${r1}`, `TP ${r1}`), copy(`2R ${r2}`, `TP ${r2}`)],
-      [copy(`3R ${r3}`, `TP ${r3}`), copy(`5R ${r5}`, `TP ${r5}`)],
+      [copy(`1R ${r1}`, `${pre}TP ${r1}`), copy(`2R ${r2}`, `${pre}TP ${r2}`)],
+      [copy(`3R ${r3}`, `${pre}TP ${r3}`), copy(`5R ${r5}`, `${pre}TP ${r5}`)],
     );
   });
 
-  rows.push([copy(`🛑 SL ${cmd.sl}`, `SL ${cmd.sl}`)]);
+  rows.push([copy(`🛑 SL ${cmd.sl}`, `${pre}SL ${cmd.sl}`)]);
   return { inline_keyboard: rows };
 }

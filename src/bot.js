@@ -1,7 +1,7 @@
 import { bot } from './outputs/telegram.js';
 import { eventsToday, eventsThisWeek } from './calendar/queries.js';
 import { todayMessage, weekMessage, esc } from './calendar/format.js';
-import { TELEGRAM_OWNER_ID } from './config.js';
+import { TELEGRAM_OWNER_ID, BRIDGE_SYMBOLS } from './config.js';
 import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
 import { broadcast, listClients, log } from './bridge/tcp.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
@@ -39,6 +39,7 @@ const HELP = [
   '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60</code> (LIMIT hết hạn sau 60 phút, EXP0 = GTC; không ghi = mặc định /exp)',
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
+  `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
   '/ea: xem EA đang kết nối · /exp: xem/đổi thời hạn LIMIT mặc định',
 ].join('\n');
 
