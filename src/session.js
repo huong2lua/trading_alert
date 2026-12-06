@@ -14,6 +14,7 @@ import {
   credentials,
 } from './config.js';
 import { analyzeClosedCandle } from './analyze.js';
+import { isGoldMarketOpen } from './market.js';
 import { formatMessage0, sendTelegram, forwardTelegram, buildKeyboard } from './outputs/telegram.js';
 
 // Một phiên kết nối. Resolve khi kết nối đóng/lỗi
@@ -94,6 +95,11 @@ export function runSession() {
 
     // Socket có thể treo mà không bắn 'close' => tự đóng để vòng lặp ở index.js kết nối lại
     watchdog = setInterval(() => {
+      // Thị trường đóng => không có update là bình thường; đếm lại từ lúc mở cửa
+      if (!isGoldMarketOpen()) {
+        lastUpdateAt = Date.now();
+        return;
+      }
       const idle = Date.now() - lastUpdateAt;
       if (idle < STALE_TIMEOUT_MS) return;
       console.error(`Không có update ${Math.round(idle / 60_000)} phút, kết nối lại...`);

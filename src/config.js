@@ -9,6 +9,10 @@ export const HISTORY = 500;
 export const RECONNECT_DELAY_MS = 5000;
 export const STALE_TIMEOUT_MS = 20 * 60_000; // quá lâu không có update => coi như kết nối treo, kết nối lại
 export const WATCHDOG_TICK_MS = 60_000;
+// Giờ giao dịch vàng (giờ America/New_York, tự theo DST): mở CN 18:00 → T6 17:00, nghỉ hằng ngày 17:00–18:00.
+// Lúc đóng cửa watchdog không tính im lặng => không kết nối lại vô ích.
+export const MARKET_CLOSE_HOUR_NY = 17;
+export const MARKET_OPEN_HOUR_NY = 18;
 export const SEND_ONLY_ON_CHANGE = false; // true => bỏ hẳn tin khi không đổi trạng thái
 // Thế nào là "đổi trạng thái": 'color' = đổi 1 trong 4 màu MACD, 'signal' = đổi BUY <-> SELL
 export const CHANGE_MODE = 'color';
