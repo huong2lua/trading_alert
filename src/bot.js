@@ -40,7 +40,7 @@ const HELP = [
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
   `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
-  '/ea: xem EA đang kết nối · /exp: xem/đổi thời hạn LIMIT mặc định',
+  '/ea: xem EA đang kết nối · /exp: xem/đổi expired lệnh',
 ].join('\n');
 
 bot.command('ea', async (ctx) => {
@@ -121,11 +121,11 @@ export function startBot() {
   // hiện menu lệnh trong Telegram
   bot.api
     .setMyCommands([
-      { command: 'today', description: 'Tin USD high impact hôm nay' },
-      { command: 'week', description: 'Tin USD high impact cả tuần' },
-      { command: 'liq', description: 'High/Low hôm qua, phiên NY, tuần trước' },
-      { command: 'tpr', description: 'Xem/đổi TP_R trên nút copy' },
-      { command: 'exp', description: 'Xem/đổi thời hạn LIMIT mặc định (phút)' },
+      { command: 'today', description: 'Tin USD đỏ hôm nay' },
+      { command: 'week', description: 'Tin USD đỏ cả tuần' },
+      { command: 'liq', description: 'Level thanh khoản' },
+      { command: 'tpr', description: 'Xem/đổi RR' },
+      { command: 'exp', description: 'Xem/đổi expired limit (phút)' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
     ])
     .catch((err) => console.error('setMyCommands lỗi:', err.message));
