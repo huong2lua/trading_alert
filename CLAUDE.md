@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A long-running Node.js (ESM) process that does three things around Telegram:
 1. **XAUUSD M15 signal feed**: streams OANDA:XAUUSD 15-minute candles from TradingView. Each time a candle closes, it computes ATR, a 4-colour MACD state, candle metrics and ATR-based entry levels, then posts a message with copy-to-clipboard inline buttons.
-2. **USD high-impact economic calendar** (from the ForexFactory JSON feed): sends a daily digest at 07:00 Asia/Ho_Chi_Minh, a pre-alert 30 min before each event, and handles the bot commands `/today` and `/week`.
+2. **USD high-impact economic calendar** (from the ForexFactory JSON feed): sends a digest at 07:00 Mon–Fri Asia/Ho_Chi_Minh (none on Sat/Sun), a pre-alert 30 min before each event, and handles the bot commands `/today` and `/week`.
 3. **Telegram → MT5 bridge**: the owner pastes a trade command into a private chat with the bot, and the bot pushes it over TCP to every connected MT5 EA (`mt5/ea.mq5`).
 
 4. **`/liq`** (`src/liquidity.js`): replies with yesterday's high/low (the previous D1 candle), yesterday's NY session high/low (`NY_SESSION_START`–`NY_SESSION_END` America/New_York, taken from H1 candles inside that D1 candle) and last week's high/low (W1). It fetches on demand with `getCandles` and does not touch `runSession`. Numbers go in `<code>` so tapping copies them.

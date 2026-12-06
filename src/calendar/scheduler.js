@@ -7,7 +7,7 @@ import {
 } from '../config.js';
 import { sendTelegram } from '../outputs/telegram.js';
 import { getFFEvents } from './store.js';
-import { digestMessage, preAlertMessage, vnDateKey, vnHour } from './format.js';
+import { digestMessage, preAlertMessage, vnDateKey, vnHour, vnWeekday } from './format.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -30,6 +30,7 @@ async function maybeDigest(events, now) {
   const today = vnDateKey(d);
   if (lastDigestDate === today || vnHour(d) !== CAL_DIGEST_HOUR) return;
   lastDigestDate = today;
+  if ([0, 6].includes(vnWeekday(d))) return; // T7, CN không gửi bản tin
 
   const to = new Date(now + 24 * HOUR);
   const list = events.filter((e) => {
