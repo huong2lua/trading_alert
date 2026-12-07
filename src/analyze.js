@@ -3,6 +3,7 @@ import { round } from './utils.js';
 import { calcATR, calcLevels } from './indicators/atr.js';
 import { calcMacd4C } from './indicators/macd4c.js';
 import { calcCandleMetrics } from './indicators/candle.js';
+import { calcCisd } from './indicators/cisd.js';
 
 // closedCandles: cũ -> mới, phần tử cuối là nến vừa đóng
 export function analyzeClosedCandle(closedCandles) {
@@ -19,6 +20,7 @@ export function analyzeClosedCandle(closedCandles) {
     atr: round(atr),
     ...calcMacd4C(closedCandles),
     ...calcCandleMetrics(closed, atr),
+    ...calcCisd(closedCandles),
     ...calcLevels(closed.close, atr),
   };
 }

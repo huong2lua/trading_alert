@@ -78,7 +78,8 @@ export function runSession() {
       const result = analyzeClosedCandle(candles.slice(0, -1));
       if (!result) return;
       const changed = CHANGE_MODE === 'signal' ? result.signalChanged : result.macdChanged;
-      if (SEND_ONLY_ON_CHANGE && !changed) return;
+      const hasCisd = Boolean(result.cisd);
+      if (SEND_ONLY_ON_CHANGE && !changed && !hasCisd) return;
 
       // console.log(result); // open only when test
       const text = formatMessage0(result, { mode: CHANGE_MODE });
@@ -87,8 +88,8 @@ export function runSession() {
           replyMarkup: buildKeyboard(result),
           silent: SILENT_WHEN_UNCHANGED && !changed, // chỉ có chuông khi đổi trạng thái
         }).then((msg) => {
-          // Đổi màu => forward tin vừa gửi ở kênh A sang kênh B
-          if (changed && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
+          // Đổi màu hoặc có CISD => forward tin vừa gửi ở kênh A sang kênh B
+          if ((changed || hasCisd) && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
         });
       }
     });

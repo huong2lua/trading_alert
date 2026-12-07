@@ -3,6 +3,7 @@ import { autoRetry } from '@grammyjs/auto-retry';
 import { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DEFAULT_RISK_USD } from '../config.js';
 import { getTpR } from '../settings.js';
 import { getVietnamTimeTags, round } from '../utils.js';
+import { hhmm } from '../calendar/format.js';
 
 if (!TELEGRAM_BOT_TOKEN) {
   throw new Error('Thiếu TELEGRAM_BOT_TOKEN trong .env');
@@ -45,17 +46,29 @@ function headerParts(r, mode) {
     : ['⏸️ Giữ', `${label(STATE_LABEL, r.macdState)} – nến thứ ${r.colorStreak} ⇒ ${label(SIGNAL_LABEL, r.macdSignal)}`];
 }
 
+// Dòng CISD, chỉ có khi nến vừa đóng tạo CISD (xem indicators/cisd.js)
+function cisdLine(r) {
+  if (!r.cisd) return null;
+  const from = hhmm(new Date(r.cisdFromTime * 1000));
+  return r.cisd === 'BUY'
+    ? `⚡ #CISD 🟢 <b>TĂNG</b>: đóng trên <code>${r.cisdLevel}</code> (mở nến ${from}) · đáy <code>${r.cisdExtreme}</code>`
+    : `⚡ #CISD 🔴 <b>GIẢM</b>: đóng dưới <code>${r.cisdLevel}</code> (mở nến ${from}) · đỉnh <code>${r.cisdExtreme}</code>`;
+}
+
 export function formatMessage0(r, { mode = 'color' } = {}) {
   const { timeTag, dateTag } = getVietnamTimeTags();
   const [status, detail] = headerParts(r, mode);
   return [
     `#${timeTag} #${dateTag} ${status}`,
     detail,
+    cisdLine(r),
     `Độ lớn nến so với ATR: ${r.rangeATR2}x`,
     `Close: <code>${r.close}</code>, H: <code>${r.high}</code>, L: <code>${r.low}</code>`,
     `buy: <code>${r.lower0382}</code> - <code>${r.lower0500}</code> - <code>${r.lower0618}</code> - <code>${r.lower0786}</code> - <code>${r.lower1000}</code> - <code>${r.lower2000}</code>`,
     `sell: <code>${r.upper0382}</code> - <code>${r.upper0500}</code> - <code>${r.upper0618}</code> - <code>${r.upper0786}</code> - <code>${r.upper1000}</code> - <code>${r.upper2000}</code>`,
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 export async function sendTelegram(text, { chatId = TELEGRAM_CHAT_ID, replyMarkup, silent = false } = {}) {

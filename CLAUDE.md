@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Overview
 
 A long-running Node.js (ESM) process that does three things around Telegram:
-1. **XAUUSD M15 signal feed**: streams OANDA:XAUUSD 15-minute candles from TradingView. Each time a candle closes, it computes ATR, a 4-colour MACD state, candle metrics and ATR-based entry levels, then posts a message with copy-to-clipboard inline buttons.
+1. **XAUUSD M15 signal feed**: streams OANDA:XAUUSD 15-minute candles from TradingView. Each time a candle closes, it computes ATR, a 4-colour MACD state, a CISD check, candle metrics and ATR-based entry levels, then posts a message with copy-to-clipboard inline buttons.
 2. **USD high-impact economic calendar** (from the ForexFactory JSON feed): sends a digest at 07:00 Mon–Fri Asia/Ho_Chi_Minh (none on Sat/Sun), a pre-alert 30 min before each event, and handles the bot commands `/today` and `/week`.
 3. **Telegram → MT5 bridge**: the owner pastes a trade command into a private chat with the bot, and the bot pushes it over TCP to every connected MT5 EA (`mt5/ea.mq5`).
 
@@ -19,6 +19,7 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 
 - `npm start`: runs `node src/index.js` (needs a `.env`, see `.env.example`).
 - `node test-bridge.mjs`: prints how `parseCommand` handles valid and invalid trade commands. It needs no `.env`.
+- `node test-cisd.mjs`: checks `calcCisd` on a few synthetic candle series (✓/✗), then fetches M15 candles from TradingView and replays the last 192 closed candles through `analyzeClosedCandle` the way `session.js` does. It lists every CISD and the count per day. If `TELEGRAM_BOT_TOKEN` is set, it also prints the message for the latest CISD. It sends nothing to Telegram and needs no `.env`.
 - `node src/range/run.js --print`: prints the daily range report to the console (fetches from TradingView, sends nothing to Telegram). `--check` prints a walk-forward accuracy check over the last 250 sessions; `--now` sends one report to Telegram.
 - No build, lint or test framework is set up.
 
@@ -27,7 +28,7 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 `.env` is loaded through `dotenv/config` in `src/config.js`:
 - `TELEGRAM_BOT_TOKEN` (required: `src/outputs/telegram.js` throws on import without it), `TELEGRAM_CHAT_ID` (signal channel).
 - `TV_SESSION` + `TV_SIGNATURE`: optional TradingView auth. Without both, the client connects anonymously.
-- `FORWARD_CHAT_ID`: optional. When the MACD state changes (`changed` in `session.js`), the signal message just sent to `TELEGRAM_CHAT_ID` is forwarded here via `forwardTelegram`. The bot must be able to post there.
+- `FORWARD_CHAT_ID`: optional. When the MACD state changes (`changed` in `session.js`) or the closed candle makes a CISD (`hasCisd`), the signal message just sent to `TELEGRAM_CHAT_ID` is forwarded here via `forwardTelegram`. The bot must be able to post there.
 - `CAL_DIGEST_CHAT_ID`, `CAL_ALERT_CHAT_ID`: optional. Both default to `TELEGRAM_CHAT_ID`.
 - `SOCKET_TOKEN`: the shared secret EAs send in HELLO. Without it the bridge does not start.
 - `TELEGRAM_OWNER_ID`: the only Telegram user whose private messages are treated as trade commands.
@@ -42,9 +43,14 @@ All tunables (symbol, timeframe, ATR/MACD lengths, history, calendar hours/inter
 
 **Signal pipeline**
 - `session.js`: one TradingView connection (`@mathieuc/tradingview`). The promise resolves on close/error and never rejects. A closed candle is detected when the forming candle's `time` changes. The first update only records the open time. It then calls `analyzeClosedCandle(candles.slice(0, -1))`, so the last element passed in is the candle that just closed. A watchdog reconnects after `STALE_TIMEOUT_MS` without updates, but only while the gold market is open (`isGoldMarketOpen` in `market.js`: Sun 18:00 → Fri 17:00 New York, daily break 17:00–18:00). While it is closed the connection is kept, so the first update of the new week still triggers analysis of Friday's last candle.
-- `analyze.js`: merges the outputs of `indicators/*` into one flat result object (`atr`, `macd*`, candle metrics, `upper0382…upper2000` / `lower0382…lower2000`).
+- `analyze.js`: merges the outputs of `indicators/*` into one flat result object (`atr`, `macd*`, `cisd*`, candle metrics, `upper0382…upper2000` / `lower0382…lower2000`).
 - `indicators/atr.js` `calcLevels` builds the level keys as `close ± m*ATR` for m in `[0.382, 0.5, 0.618, 0.786, 1, 2]`, zero-padded to 4 digits. `outputs/telegram.js` (`formatMessage0`, `buildKeyboard`) reads these keys by name, so renaming a level breaks the messages.
 - `indicators/macd4c.js` ports a Pine-style 4-colour MACD (MACD line only, no signal line) and maps colour states to BUY/SELL.
+- `indicators/cisd.js` `calcCisd` checks the closed candle for a pure CISD (no liquidity sweep required).
+  - Bullish CISD: the closed candle is the first close above the open of the first candle in the latest run of consecutive bearish candles. A bearish CISD is the mirror case. A doji (close = open) belongs to no run.
+  - It returns `cisd` (`BUY`/`SELL`/`null`), `cisdLevel`, `cisdExtreme` (lowest low / highest high from the run's first candle to the closed candle) and `cisdFromTime` (open time of the run's first candle, Unix seconds).
+  - It is recomputed from the candle history on every close and keeps no state.
+  - When it fires, `formatMessage0` adds a `⚡ #CISD` line and `session.js` forwards the message to `FORWARD_CHAT_ID`. The bell is unchanged: the message stays silent unless the MACD state changed. On M15 gold it fires often (about 25 times on a full trading day).
 
 **Telegram** (`outputs/telegram.js`): one shared grammY `bot` instance with the auto-retry plugin. Sending and command handling both use it. `sendTelegram` always uses HTML parse mode and swallows errors, so a Telegram failure never kills the TradingView session. HTML-escape any dynamic text (see `esc` in `calendar/format.js`).
 

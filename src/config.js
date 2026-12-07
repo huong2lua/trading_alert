@@ -13,13 +13,13 @@ export const WATCHDOG_TICK_MS = 60_000;
 // Lúc đóng cửa watchdog không tính im lặng => không kết nối lại vô ích.
 export const MARKET_CLOSE_HOUR_NY = 17;
 export const MARKET_OPEN_HOUR_NY = 18;
-export const SEND_ONLY_ON_CHANGE = false; // true => bỏ hẳn tin khi không đổi trạng thái
+export const SEND_ONLY_ON_CHANGE = false; // true => bỏ hẳn tin khi không đổi trạng thái và không có CISD
 // Thế nào là "đổi trạng thái": 'color' = đổi 1 trong 4 màu MACD, 'signal' = đổi BUY <-> SELL
 export const CHANGE_MODE = 'color';
 export const SILENT_WHEN_UNCHANGED = true; // tin không đổi trạng thái gửi không chuông
 export const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 export const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
-export const FORWARD_CHAT_ID = process.env.FORWARD_CHAT_ID || null; // kênh B nhận bản forward tin đổi màu MACD, trống => tắt
+export const FORWARD_CHAT_ID = process.env.FORWARD_CHAT_ID || null; // kênh B nhận bản forward tin đổi màu MACD hoặc có CISD, trống => tắt
 
 export const credentials = process.env.TV_SESSION && process.env.TV_SIGNATURE ? { session: process.env.TV_SESSION, signature: process.env.TV_SIGNATURE } : undefined;
 
