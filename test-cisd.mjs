@@ -32,13 +32,22 @@ const cases = [
   ['CISD giảm sau 2 nến tăng', bars([20, 18], [18, 19], [19, 21], [21, 17.5]), { cisd: 'SELL', cisdLevel: 18, cisdExtreme: 21.5 }],
   ['Đóng chưa vượt => chưa có CISD', bars([10, 11], [11, 10], [10, 9], [9, 10.5]), { cisd: null }],
   ['Lần đầu đóng vượt sau 1 lần hụt', bars([10, 11], [11, 10], [10, 9], [9, 10.5], [10.5, 11.5]), { cisd: 'BUY', cisdLevel: 11, cisdExtreme: 8.5 }],
+  // Phần tử thứ 4 (tùy chọn) = minLen, không ghi => MIN_SERIES_LEN trong config
+  ['minLen 2: chuỗi 1 nến bị bỏ', bars([10, 12], [12, 11], [11, 12.5]), { cisd: null }, 2],
+  ['minLen 1: chuỗi 1 nến vẫn tính', bars([10, 12], [12, 11], [11, 12.5]), { cisd: 'BUY', cisdLevel: 12, cisdExtreme: 10.5 }, 1],
+  [
+    'minLen 2: bỏ chuỗi 1 nến, dùng chuỗi 2 nến trước đó',
+    bars([10, 12], [12, 11], [11, 10], [10, 10.8], [10.8, 10.5], [10.5, 12.3]),
+    { cisd: 'BUY', cisdLevel: 12, cisdExtreme: 9.5 },
+    2,
+  ],
 ];
 
 function runCases() {
   console.log('== Chuỗi nến giả lập ==');
   let failed = 0;
-  for (const [name, cs, want] of cases) {
-    const got = calcCisd(cs);
+  for (const [name, cs, want, minLen] of cases) {
+    const got = calcCisd(cs, minLen);
     const ok = Object.entries(want).every(([k, v]) => got[k] === v);
     if (!ok) failed++;
     console.log(`${ok ? '✓' : '✗'} ${name}${ok ? '' : ` → ${JSON.stringify(got)}`}`);

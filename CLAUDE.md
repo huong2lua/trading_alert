@@ -35,7 +35,7 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 - `BRIDGE_LOG`: optional. `1` prints the per-command and EA connect/disconnect `[BRIDGE]` logs (set it locally, leave it out on the server). Errors, warnings and the startup line always print.
 - `RANGE_CHAT_ID` (default `TELEGRAM_CHAT_ID`), `RANGE_REPORT_TIME` (`HH:MM` VN time, default `07:00`, `off` disables) and `RANGE_ALERTS` (percentiles, default `50,90`, empty disables): optional, read by `src/range/scheduler.js` (`RANGE_CHAT_ID` also by `run.js --now`).
 
-All tunables (symbol, timeframe, ATR/MACD lengths, history, calendar hours/intervals) are constants in `src/config.js`.
+All tunables (symbol, timeframe, ATR/MACD lengths, CISD min series length, history, calendar hours/intervals) are constants in `src/config.js`.
 
 ## Architecture
 
@@ -48,9 +48,10 @@ All tunables (symbol, timeframe, ATR/MACD lengths, history, calendar hours/inter
 - `indicators/macd4c.js` ports a Pine-style 4-colour MACD (MACD line only, no signal line) and maps colour states to BUY/SELL.
 - `indicators/cisd.js` `calcCisd` checks the closed candle for a pure CISD (no liquidity sweep required).
   - Bullish CISD: the closed candle is the first close above the open of the first candle in the latest run of consecutive bearish candles. A bearish CISD is the mirror case. A doji (close = open) belongs to no run.
+  - Runs shorter than `MIN_SERIES_LEN` (config, default 2) are skipped as if they did not exist: the search keeps walking back to the latest run that is long enough. `calcCisd(candles, minLen)` takes an optional override (used by `test-cisd.mjs`).
   - It returns `cisd` (`BUY`/`SELL`/`null`), `cisdLevel`, `cisdExtreme` (lowest low / highest high from the run's first candle to the closed candle) and `cisdFromTime` (open time of the run's first candle, Unix seconds).
   - It is recomputed from the candle history on every close and keeps no state.
-  - When it fires, `formatMessage0` adds a `⚡ #CISD` line and `session.js` forwards the message to `FORWARD_CHAT_ID`. The bell is unchanged: the message stays silent unless the MACD state changed. On M15 gold it fires often (about 25 times on a full trading day).
+  - When it fires, `formatMessage0` adds a `⚡ #CISD` line and `session.js` forwards the message to `FORWARD_CHAT_ID`. The bell is unchanged: the message stays silent unless the MACD state changed. On M15 gold it fires about 9 times on a full trading day with `MIN_SERIES_LEN = 2` (about 25 with 1).
 
 **Telegram** (`outputs/telegram.js`): one shared grammY `bot` instance with the auto-retry plugin. Sending and command handling both use it. `sendTelegram` always uses HTML parse mode and swallows errors, so a Telegram failure never kills the TradingView session. HTML-escape any dynamic text (see `esc` in `calendar/format.js`).
 

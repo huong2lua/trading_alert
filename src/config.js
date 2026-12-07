@@ -5,6 +5,7 @@ export const TIMEFRAME = process.env.TIMEFRAME || '15';
 export const ATR_LEN = 14;
 export const MACD_FAST = 12;
 export const MACD_SLOW = 26;
+export const MIN_SERIES_LEN = 2; // CISD: số nến tối thiểu của 1 chuỗi. Đặt 2 để bỏ các chuỗi chỉ có 1 nến, 1 = như cũ
 export const HISTORY = 500;
 export const RECONNECT_DELAY_MS = 5000;
 export const STALE_TIMEOUT_MS = 20 * 60_000; // quá lâu không có update => coi như kết nối treo, kết nối lại
