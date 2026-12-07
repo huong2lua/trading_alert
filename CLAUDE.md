@@ -11,7 +11,7 @@ A long-running Node.js (ESM) process that does three things around Telegram:
 
 4. **`/liq`** (`src/liquidity.js`): replies with yesterday's high/low (the previous D1 candle), yesterday's NY session high/low (`NY_SESSION_START`–`NY_SESSION_END` America/New_York, taken from H1 candles inside that D1 candle) and last week's high/low (W1). It fetches on demand with `getCandles` and does not touch `runSession`. Numbers go in `<code>` so tapping copies them.
 
-5. **Daily range bot** (`src/range/`, its own process, not started by `src/index.js`): forecasts XAUUSD's daily range (High − Low) from OANDA D1 candles with a HAR model and gives P25/P50/P75/P90 plus projected high/low levels. Run under pm2 (`range-bot`), it sends a report at 07:00 Mon–Fri Asia/Ho_Chi_Minh and an alert when the session's range passes P50/P90. It only sends messages and never polls, so it runs alongside the main bot. The last report date is kept in `data/range-state.json`, so a restart does not resend it. Its tunables are in `RANGE_DEFAULTS` (`src/range/index.js`). `/range` and the range line in signal messages are not wired into the main bot; `src/range/README.md` shows how.
+5. **Daily range bot** (`src/range/`, started inside the main process by `startRange()` in `src/range/scheduler.js`): forecasts XAUUSD's daily range (High − Low) from OANDA D1 candles with a HAR model and gives P25/P50/P75/P90 plus projected high/low levels. It sends a report at 07:00 Mon–Fri Asia/Ho_Chi_Minh (a restart up to 6 h later still sends a missed report) and an alert when the session's range passes P50/P90. It keeps its own D1 `watchCandles` connection, separate from `runSession`. The last report date is kept in `data/range-state.json`, so a restart does not resend it. Its tunables are in `RANGE_DEFAULTS` (`src/range/index.js`). `/range` replies with the report (`rangeNow()`). The range line in signal messages is not wired in; `src/range/README.md` shows how.
 
 Code comments, logs and user-facing messages are in Vietnamese. Keep them that way.
 
@@ -32,7 +32,7 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 - `SOCKET_TOKEN`: the shared secret EAs send in HELLO. Without it the bridge does not start.
 - `TELEGRAM_OWNER_ID`: the only Telegram user whose private messages are treated as trade commands.
 - `BRIDGE_LOG`: optional. `1` prints the per-command and EA connect/disconnect `[BRIDGE]` logs (set it locally, leave it out on the server). Errors, warnings and the startup line always print.
-- `RANGE_CHAT_ID` (default `TELEGRAM_CHAT_ID`), `RANGE_REPORT_TIME` (`HH:MM` VN time, default `07:00`, `off` disables) and `RANGE_ALERTS` (percentiles, default `50,90`, empty disables): optional, read only by `src/range/run.js`.
+- `RANGE_CHAT_ID` (default `TELEGRAM_CHAT_ID`), `RANGE_REPORT_TIME` (`HH:MM` VN time, default `07:00`, `off` disables) and `RANGE_ALERTS` (percentiles, default `50,90`, empty disables): optional, read by `src/range/scheduler.js` (`RANGE_CHAT_ID` also by `run.js --now`).
 
 All tunables (symbol, timeframe, ATR/MACD lengths, history, calendar hours/intervals) are constants in `src/config.js`.
 

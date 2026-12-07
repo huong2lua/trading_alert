@@ -4,9 +4,8 @@ Bot ước lượng **biên độ dự kiến của vàng trong ngày** (High �
 
 - **7:00 sáng T2–T6 (giờ VN)**: gửi biên độ dự kiến, ADR, ATR và mốc Đỉnh/Đáy dự kiến.
 - **Cảnh báo** khi giá đã chạy hết biên độ dự kiến (P50) và khi vượt P90, mỗi mức 1 lần/ngày.
-- Có sẵn hàm cho lệnh `/range` và cho dòng biên độ trong tín hiệu MACD 4C (xem "Gắn vào bot chính").
-
-Module chỉ thêm file mới, không sửa file nào của bot chính.
+- Lệnh `/range` trên Telegram: xem báo cáo bất cứ lúc nào.
+- Chạy chung trong bot chính (`npm start` gọi `startRange()` ở `scheduler.js`), không cần process riêng.
 
 ## Tin nhắn mẫu (số liệu giả lập)
 
@@ -69,19 +68,13 @@ node src/range/run.js --now      # gửi thử 1 báo cáo lên Telegram
 
 Khi chạy `--print`, hãy đối chiếu dòng "Phiên trước" (ngày, biên độ) với nến D1 trên TradingView.
 
-Chạy 24/7 trên server bằng PM2 (tiến trình riêng, bot chính không bị ảnh hưởng):
+Báo cáo sáng và cảnh báo chạy sẵn trong bot chính (`npm start`). Nếu server còn process `range-bot` cũ thì xoá đi để không gửi 2 lần: `pm2 delete range-bot && pm2 save`.
 
-```bash
-pm2 start src/range/run.js --name range-bot
-pm2 save
-pm2 logs range-bot
-```
-
-Bot tự kết nối lại khi mất kết nối TradingView, hoặc khi quá 20 phút (`STALE_TIMEOUT_MS`) không có giá mới trong giờ giao dịch. Báo cáo sáng không bị gửi lặp khi khởi động lại (ngày đã gửi được lưu ở `data/range-state.json`). Cảnh báo đã gửi cũng không bị gửi lại.
+Bot tự kết nối lại khi mất kết nối TradingView, hoặc khi quá 20 phút (`STALE_TIMEOUT_MS`) không có giá mới trong giờ giao dịch. Báo cáo sáng không bị gửi lặp khi khởi động lại (ngày đã gửi được lưu ở `data/range-state.json`). Nếu bot khởi động lại muộn (trước 13:00 giờ VN với giờ hẹn 07:00) thì vẫn gửi bù báo cáo hôm đó. Cảnh báo đã gửi cũng không bị gửi lại.
 
 ## Cấu hình (.env, đều không bắt buộc)
 
-Bot dùng `TELEGRAM_BOT_TOKEN` có sẵn. Bot chỉ **gửi** tin nên chạy song song với bot chính không bị xung đột.
+Bot dùng `TELEGRAM_BOT_TOKEN` có sẵn.
 
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
@@ -96,35 +89,19 @@ Bot dùng `TELEGRAM_BOT_TOKEN` có sẵn. Bot chỉ **gửi** tin nên chạy so
 | `calc.js` | Tính toán thuần (mô hình, ADR, ATR, giờ NY/VN), không gọi mạng |
 | `message.js` | Nội dung tin nhắn Telegram (HTML) |
 | `index.js` | Lấy nến D1 từ TradingView: `rangeReport()`, `getRangeState()`, `createRangeService()` |
-| `run.js` | Chạy riêng: báo cáo sáng, cảnh báo, `--print`, `--now`, `--check` |
+| `scheduler.js` | `startRange()` (báo cáo sáng + cảnh báo, gọi từ `src/index.js`) và `rangeNow()` cho lệnh `/range` |
+| `run.js` | Dòng lệnh: `--print`, `--now`, `--check` |
 
 Module dùng lại từ project: `config.js` (`SYMBOL`, `credentials`, `TELEGRAM_CHAT_ID`, `RECONNECT_DELAY_MS`, `STALE_TIMEOUT_MS`, `WATCHDOG_TICK_MS`), `utils.js` (`sleep`), `indicators/atr.js` (`calcATR`), `calendar/format.js` (`esc`) và `outputs/telegram.js` (`sendTelegram`).
 
-## Gắn vào bot chính (tùy chọn)
+## Dòng biên độ trong tín hiệu MACD 4C (chưa gắn)
 
-**Lệnh `/range`** trong `src/bot.js` (giống `/liq`, tải nến khi được gọi):
-
-```js
-import { rangeReport } from './range/index.js';
-
-bot.command('range', async (ctx) => {
-  await ctx.reply(await rangeReport(), { parse_mode: 'HTML' }).catch(() => {});
-});
-// và thêm vào setMyCommands: { command: 'range', description: 'Biên độ ngày dự kiến của vàng' }
-```
-
-**Dòng biên độ trong tín hiệu MACD 4C**: dùng `createRangeService()` (theo dõi liên tục, trả kết quả ngay):
+Service đang chạy trả về từ `startRange()`, có thể dùng để thêm dòng biên độ vào tin tín hiệu:
 
 ```js
-import { createRangeService } from './range/index.js';
-const range = createRangeService().start();
-
-// nơi tạo tin tín hiệu
 text += '\n\n' + range.signalText({}); // chỉ mốc Đỉnh/Đáy
 text += '\n\n' + range.signalText({ side: 'BUY', entry, tps: [tp] }); // kèm % khả năng chạm TP
 ```
-
-Nếu muốn bot chính tự gửi cảnh báo thì thêm `range.onAlert((html) => sendTelegram(html))` và **không** chạy `range-bot` nữa, để không bị gửi 2 lần.
 
 ## Giới hạn
 

@@ -6,6 +6,7 @@ import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/comma
 import { broadcast, listClients, log } from './bridge/tcp.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR, getExpMin, setExpMin } from './settings.js';
+import { rangeNow } from './range/scheduler.js';
 
 const handler = (build) => async (ctx) => {
   try {
@@ -27,6 +28,11 @@ bot.command('liq', async (ctx) => {
     console.error('Lệnh /liq lỗi:', err.message);
     await ctx.reply('Chưa lấy được dữ liệu TradingView, thử lại sau nhé.').catch(() => {});
   }
+});
+
+// Biên độ ngày dự kiến của vàng (P25–P90, mốc Đỉnh/Đáy)
+bot.command('range', async (ctx) => {
+  await ctx.reply(await rangeNow(), { parse_mode: 'HTML' }).catch((err) => console.error('Lệnh /range lỗi:', err.message));
 });
 
 // ===== Bridge MT5: chỉ chủ bot, chỉ chat riêng =====
@@ -124,6 +130,7 @@ export function startBot() {
       { command: 'today', description: 'Tin USD đỏ hôm nay' },
       { command: 'week', description: 'Tin USD đỏ cả tuần' },
       { command: 'liq', description: 'Level thanh khoản' },
+      { command: 'range', description: 'Biên độ ngày dự kiến của vàng' },
       { command: 'tpr', description: 'Xem/đổi RR' },
       { command: 'exp', description: 'Xem/đổi expired limit (phút)' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
