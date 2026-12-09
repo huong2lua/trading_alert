@@ -1,39 +1,37 @@
 import { bot } from './outputs/telegram.js';
-import { eventsToday, eventsThisWeek } from './calendar/queries.js';
-import { todayMessage, weekMessage, esc } from './calendar/format.js';
-import { TELEGRAM_OWNER_ID, BRIDGE_SYMBOLS } from './config.js';
+import { getFFEvents } from './calendar/store.js';
+import { todayMessage, weekMessage, esc, hhmm } from './calendar/format.js';
+import { TELEGRAM_OWNER_ID, BRIDGE_SYMBOLS, TRADE_MAX_AGE_SEC } from './config.js';
 import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
 import { broadcast, listClients, log } from './bridge/tcp.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR, getExpMin, setExpMin } from './settings.js';
 import { rangeNow } from './range/scheduler.js';
 
-const handler = (build) => async (ctx) => {
-  try {
-    await ctx.reply(await build(), { parse_mode: 'HTML' });
-  } catch (err) {
-    console.error('Lệnh bot lỗi:', err.message);
-    await ctx.reply('Chưa lấy được lịch ForexFactory, thử lại sau vài phút nhé.').catch(() => {});
-  }
+const HTML = { parse_mode: 'HTML' };
+
+// Lệnh tải dữ liệu (có thể mất 15–30 s): chạy nền, KHÔNG await. grammY xử lý update tuần tự,
+// await ở đây thì lệnh trade gửi ngay sau đó phải chờ lệnh này xong.
+const slow = (logPrefix, build, failText) => (ctx) => {
+  (async () => {
+    try {
+      await ctx.reply(await build(), HTML);
+    } catch (err) {
+      console.error(logPrefix, err.message);
+      if (failText) await ctx.reply(failText).catch(() => {});
+    }
+  })();
 };
 
-bot.command('today', handler(async () => todayMessage(await eventsToday())));
-bot.command('week', handler(async () => weekMessage(await eventsThisWeek())));
+const FF_FAIL = 'Chưa lấy được lịch ForexFactory, thử lại sau vài phút nhé.';
+bot.command('today', slow('Lệnh bot lỗi:', async () => todayMessage(await getFFEvents()), FF_FAIL));
+bot.command('week', slow('Lệnh bot lỗi:', async () => weekMessage(await getFFEvents()), FF_FAIL));
 
 // High/Low hôm qua, phiên NY hôm qua, tuần trước (bấm số để copy)
-bot.command('liq', async (ctx) => {
-  try {
-    await ctx.reply(formatLiqMessage(await getLiquidityLevels()), { parse_mode: 'HTML' });
-  } catch (err) {
-    console.error('Lệnh /liq lỗi:', err.message);
-    await ctx.reply('Chưa lấy được dữ liệu TradingView, thử lại sau nhé.').catch(() => {});
-  }
-});
+bot.command('liq', slow('Lệnh /liq lỗi:', async () => formatLiqMessage(await getLiquidityLevels()), 'Chưa lấy được dữ liệu TradingView, thử lại sau nhé.'));
 
-// Biên độ ngày dự kiến của vàng (P25–P90, mốc Đỉnh/Đáy)
-bot.command('range', async (ctx) => {
-  await ctx.reply(await rangeNow(), { parse_mode: 'HTML' }).catch((err) => console.error('Lệnh /range lỗi:', err.message));
-});
+// Biên độ ngày dự kiến của vàng (P25–P90, mốc Đỉnh/Đáy); rangeNow không throw
+bot.command('range', slow('Lệnh /range lỗi:', rangeNow));
 
 // ===== Bridge MT5: chỉ chủ bot, chỉ chat riêng =====
 const isOwner = (ctx) => ctx.chat?.type === 'private' && TELEGRAM_OWNER_ID && ctx.from?.id === TELEGRAM_OWNER_ID;
@@ -53,44 +51,41 @@ const HELP = [
 bot.command('ea', async (ctx) => {
   if (!isOwner(ctx)) return;
   const list = listClients();
-  await ctx.reply(list.length ? `🖥 EA đang kết nối:\n${list.map((s) => `• ${esc(s)}`).join('\n')}` : 'Không có EA nào đang kết nối.', {
-    parse_mode: 'HTML',
-  });
+  await ctx.reply(list.length ? `🖥 EA đang kết nối:\n${list.map((s) => `• ${esc(s)}`).join('\n')}` : 'Không có EA nào đang kết nối.', HTML);
 });
 
-// /tpr: xem TP_R; /tpr 2.5: đổi TP_R (chỉ chủ bot)
-bot.command('tpr', async (ctx) => {
-  if (!TELEGRAM_OWNER_ID || ctx.from?.id !== TELEGRAM_OWNER_ID) return;
-  const arg = String(ctx.match ?? '').trim().replace(',', '.');
-  try {
-    if (!arg) return void (await ctx.reply(`🎯 TP_R hiện tại: <code>${getTpR()}</code>\nĐổi: <code>/tpr 2.5</code>`, { parse_mode: 'HTML' }));
-    const old = getTpR();
-    const v = setTpR(Number(arg));
-    await ctx.reply(`✅ Đã đổi TP_R: ${old} ➜ <b>${v}</b>`, { parse_mode: 'HTML' });
-  } catch (err) {
-    await ctx.reply(`⚠️ ${esc(err.message)}`, { parse_mode: 'HTML' }).catch(() => {});
-  }
-});
-
-// /exp: xem thời hạn LIMIT mặc định; /exp 90: đổi; /exp 0: GTC (chỉ chủ bot)
-const expText = (v) => (v > 0 ? `${v} phút` : 'GTC (không hết hạn)');
-
-bot.command('exp', async (ctx) => {
-  if (!TELEGRAM_OWNER_ID || ctx.from?.id !== TELEGRAM_OWNER_ID) return;
-  const arg = String(ctx.match ?? '').trim();
-  try {
-    if (!arg) {
-      return void (await ctx.reply(
-        `⏳ Thời hạn LIMIT mặc định: <code>${expText(getExpMin())}</code>\nĐổi: <code>/exp 90</code> · GTC: <code>/exp 0</code>`,
-        { parse_mode: 'HTML' },
-      ));
+// Cài đặt chủ bot đổi được (ở chat nào cũng được): /lệnh = xem, /lệnh <giá trị> = đổi
+function settingCommand(name, { parse, get, set, show, changed }) {
+  bot.command(name, async (ctx) => {
+    if (!TELEGRAM_OWNER_ID || ctx.from?.id !== TELEGRAM_OWNER_ID) return;
+    const arg = String(ctx.match ?? '').trim();
+    try {
+      if (!arg) return void (await ctx.reply(show(get()), HTML));
+      const old = get();
+      await ctx.reply(changed(old, set(parse(arg))), HTML);
+    } catch (err) {
+      await ctx.reply(`⚠️ ${esc(err.message)}`, HTML).catch(() => {});
     }
-    const old = getExpMin();
-    const v = setExpMin(/^\d+$/.test(arg) ? Number(arg) : NaN);
-    await ctx.reply(`✅ Đã đổi thời hạn LIMIT mặc định: ${expText(old)} ➜ <b>${expText(v)}</b>`, { parse_mode: 'HTML' });
-  } catch (err) {
-    await ctx.reply(`⚠️ ${esc(err.message)}`, { parse_mode: 'HTML' }).catch(() => {});
-  }
+  });
+}
+
+// /tpr: xem TP_R; /tpr 2.5: đổi TP_R
+settingCommand('tpr', {
+  parse: (arg) => Number(arg.replace(',', '.')),
+  get: getTpR,
+  set: setTpR,
+  show: (v) => `🎯 TP_R hiện tại: <code>${v}</code>\nĐổi: <code>/tpr 2.5</code>`,
+  changed: (old, v) => `✅ Đã đổi TP_R: ${old} ➜ <b>${v}</b>`,
+});
+
+// /exp: xem thời hạn LIMIT mặc định; /exp 90: đổi; /exp 0: GTC
+const expText = (v) => (v > 0 ? `${v} phút` : 'GTC (không hết hạn)');
+settingCommand('exp', {
+  parse: (arg) => (/^\d+$/.test(arg) ? Number(arg) : NaN),
+  get: getExpMin,
+  set: setExpMin,
+  show: (v) => `⏳ Thời hạn LIMIT mặc định: <code>${expText(v)}</code>\nĐổi: <code>/exp 90</code> · GTC: <code>/exp 0</code>`,
+  changed: (old, v) => `✅ Đã đổi thời hạn LIMIT mặc định: ${expText(old)} ➜ <b>${expText(v)}</b>`,
 });
 
 // Đăng ký sau các command để /today, /week, /ea không bị nuốt
@@ -98,11 +93,20 @@ bot.on('message:text', async (ctx) => {
   if (!isOwner(ctx)) return;
   const text = ctx.message.text;
   if (text.startsWith('/')) return;
+  const replyTo = { reply_parameters: { message_id: ctx.message.message_id } };
 
   try {
     const cmd = parseCommand(text);
-    if (!cmd) return void (await ctx.reply(HELP, { parse_mode: 'HTML' }));
-    if (cmd.error) return void (await ctx.reply(`⚠️ ${esc(cmd.error)}\nLệnh KHÔNG được gửi.`, { parse_mode: 'HTML' }));
+    if (!cmd) return void (await ctx.reply(HELP, HTML));
+    if (cmd.error) return void (await ctx.reply(`⚠️ ${esc(cmd.error)}\nLệnh KHÔNG được gửi.`, HTML));
+
+    // Telegram giữ tin tới 24 giờ: bot vừa khởi động lại thì không bắn lệnh gửi từ lúc bot còn tắt
+    const age = Math.floor(Date.now() / 1000) - ctx.message.date;
+    if (age > TRADE_MAX_AGE_SEC) {
+      console.warn(`[BRIDGE] Bỏ lệnh cũ ${age}s: ${describe(cmd).replace(/\n/g, ' | ')}`);
+      const at = hhmm(new Date(ctx.message.date * 1000));
+      return void (await ctx.reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi EA.`, { ...HTML, ...replyTo }));
+    }
 
     const lines = toEaLines(cmd);
     const sent = broadcast(lines, cmd.target ?? null);
@@ -115,8 +119,8 @@ bot.on('message:text', async (ctx) => {
           ? `Không có EA nào có id <b>@${esc(cmd.target)}</b> đang kết nối.`
           : 'Không có EA nào đang kết nối.',
       {
-        parse_mode: 'HTML',
-        reply_parameters: { message_id: ctx.message.message_id },
+        ...HTML,
+        ...replyTo,
         // lệnh vào: kèm nút copy entry / TP / mức R / SL (hiện cả khi 0 EA để vào tay)
         reply_markup: cmd.kind === 'order' ? orderKeyboard(cmd) : undefined,
       },

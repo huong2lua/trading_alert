@@ -36,6 +36,7 @@ export const CAL_ALERT_CHAT_ID = process.env.CAL_ALERT_CHAT_ID || TELEGRAM_CHAT_
 // ===== Bridge Telegram -> MT5 (EA kết nối TCP tới process này) =====
 export const SOCKET_TOKEN = process.env.SOCKET_TOKEN; // thiếu => không bật bridge
 export const TELEGRAM_OWNER_ID = Number(process.env.TELEGRAM_OWNER_ID) || null; // chỉ người này được gửi lệnh
+export const TRADE_MAX_AGE_SEC = 60; // lệnh trade cũ hơn mức này (tin tồn lúc bot tắt) => không gửi EA
 export const BRIDGE_HOST = '0.0.0.0';
 export const BRIDGE_PORT = 3002;
 export const BRIDGE_LOG = process.env.BRIDGE_LOG === '1'; // 1 = in log lệnh/kết nối EA (bật ở local, server bỏ)

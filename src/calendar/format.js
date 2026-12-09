@@ -38,8 +38,10 @@ export function preAlertMessage(list) {
   return `⏰ <b>Còn ~${mins} phút: tin USD lúc ${hhmm(t)}</b>\n\n${body}`;
 }
 
-// /today
-export function todayMessage(list, now = new Date()) {
+// /today: chỉ lấy tin trong ngày hôm nay theo giờ Việt Nam (00:00 → 24:00)
+export function todayMessage(events, now = new Date()) {
+  const today = vnDateKey(now);
+  const list = events.filter((e) => vnDateKey(new Date(e.time)) === today);
   const head = `📅 <b>Tin USD high impact hôm nay</b>\n(${weekday(now)} ${ddmm(now)})`;
   if (!list.length) return `${head}\n\n✅ Hôm nay không có tin USD.`;
   const body = list.map((e) => item(e, Date.parse(e.time) <= now.getTime())).join('\n\n');
