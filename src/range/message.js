@@ -1,10 +1,10 @@
 // Nội dung tin nhắn Telegram (HTML) cho biên độ ngày. Giá đặt trong <code> để bấm là copy.
 import { esc } from '../calendar/format.js';
+import { pad2 } from '../time.js';
 import { checkTargets } from './calc.js';
 
 const WD_SHORT = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 const WD_LONG = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
-const pad2 = (n) => String(n).padStart(2, '0');
 const r1 = (x) => (Number.isFinite(x) ? x.toFixed(1) : '–'); // biên độ
 const p2 = (x) => (Number.isFinite(x) ? x.toFixed(2) : '–'); // giá
 const code = (x) => `<code>${p2(x)}</code>`;

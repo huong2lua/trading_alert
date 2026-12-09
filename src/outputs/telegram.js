@@ -2,7 +2,8 @@ import { Bot } from 'grammy';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DEFAULT_RISK_USD } from '../config.js';
 import { getTpR } from '../settings.js';
-import { getVietnamTimeTags, round } from '../utils.js';
+import { round } from '../utils.js';
+import { VN_TZ, pad2, zonedParts } from '../time.js';
 import { hhmm } from '../calendar/format.js';
 
 if (!TELEGRAM_BOT_TOKEN) {
@@ -55,11 +56,16 @@ function cisdLine(r) {
     : `⚡ #CISD 🔴 <b>GIẢM</b>: đóng dưới <code>${r.cisdLevel}</code> (mở nến ${from}) · đỉnh <code>${r.cisdExtreme}</code>`;
 }
 
+// Tag giờ gửi tin (giờ VN), vd #T0715 #D09122026
+function timeTags() {
+  const p = zonedParts(Date.now(), VN_TZ);
+  return `#T${pad2(p.hour)}${pad2(p.minute)} #D${pad2(p.day)}${pad2(p.month)}${p.year}`;
+}
+
 export function formatMessage0(r, { mode = 'color' } = {}) {
-  const { timeTag, dateTag } = getVietnamTimeTags();
   const [status, detail] = headerParts(r, mode);
   return [
-    `#${timeTag} #${dateTag} ${status}`,
+    `${timeTags()} ${status}`,
     detail,
     cisdLine(r),
     `Độ lớn nến so với ATR: ${r.rangeATR2}x`,

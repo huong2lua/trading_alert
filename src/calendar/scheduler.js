@@ -1,4 +1,5 @@
 import {
+  CAL_TZ,
   CAL_DIGEST_HOUR,
   CAL_PRE_ALERT_MIN,
   CAL_TICK_MS,
@@ -6,8 +7,9 @@ import {
   CAL_ALERT_CHAT_ID,
 } from '../config.js';
 import { sendTelegram } from '../outputs/telegram.js';
+import { dateKey, zonedParts } from '../time.js';
 import { getFFEvents } from './store.js';
-import { digestMessage, preAlertMessage, vnDateKey, vnHour, vnWeekday } from './format.js';
+import { digestMessage, preAlertMessage } from './format.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -26,18 +28,18 @@ function groupByTime(list) {
 
 // ===== Bản tin buổi sáng: 24 giờ tới =====
 async function maybeDigest(events, now) {
-  const d = new Date(now);
-  const today = vnDateKey(d);
-  if (lastDigestDate === today || vnHour(d) !== CAL_DIGEST_HOUR) return;
+  const vn = zonedParts(now, CAL_TZ);
+  const today = dateKey(vn);
+  if (lastDigestDate === today || vn.hour !== CAL_DIGEST_HOUR) return;
   lastDigestDate = today;
-  if ([0, 6].includes(vnWeekday(d))) return; // T7, CN không gửi bản tin
+  if (vn.weekday === 0 || vn.weekday === 6) return; // T7, CN không gửi bản tin
 
-  const to = new Date(now + 24 * HOUR);
+  const to = now + 24 * HOUR;
   const list = events.filter((e) => {
     const t = Date.parse(e.time);
-    return t >= now && t < to.getTime();
+    return t >= now && t < to;
   });
-  await sendTelegram(digestMessage(list, d, to), { chatId: CAL_DIGEST_CHAT_ID });
+  await sendTelegram(digestMessage(list, new Date(now), new Date(to)), { chatId: CAL_DIGEST_CHAT_ID });
 }
 
 // ===== Báo trước =====

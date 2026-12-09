@@ -12,7 +12,8 @@
 import { getCandles, watchCandles } from '../tradingview/index.js';
 import { SYMBOL, credentials, RECONNECT_DELAY_MS, STALE_TIMEOUT_MS, WATCHDOG_TICK_MS } from '../config.js';
 import { sleep } from '../utils.js';
-import { MIN_DAYS, buildState, isMarketHours } from './calc.js';
+import { isGoldMarketOpen } from '../market.js';
+import { MIN_DAYS, buildState } from './calc.js';
 import { reportText, signalText, alertText, errorText } from './message.js';
 
 export const RANGE_DEFAULTS = {
@@ -114,7 +115,7 @@ export function createRangeService(opts = {}) {
   // Socket có thể treo mà không báo lỗi => tự đóng để loop() kết nối lại (chỉ xét trong giờ giao dịch)
   function checkStale() {
     const now = Date.now();
-    if (!watcher || !isMarketHours(now) || now - lastUpdate < cfg.staleMs) return;
+    if (!watcher || !isGoldMarketOpen(now) || now - lastUpdate < cfg.staleMs) return;
     console.error(`[range] ${Math.round((now - lastUpdate) / 60_000)} phút không có giá mới, kết nối lại...`);
     lastUpdate = now;
     watcher.stop().catch(() => {});

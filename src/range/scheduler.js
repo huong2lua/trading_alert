@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TELEGRAM_CHAT_ID } from '../config.js';
 import { sendTelegram } from '../outputs/telegram.js';
-import { dateKey, zonedParts } from './calc.js';
+import { VN_TZ, dateKey, zonedParts } from '../time.js';
 import { createRangeService, rangeReport } from './index.js';
 import { reportText } from './message.js';
 
@@ -21,7 +21,6 @@ const ALERTS = (process.env.RANGE_ALERTS ?? '50,90')
   .map((s) => Number(s.trim()) / 100)
   .filter((p) => p > 0 && p < 1);
 const STATE_FILE = path.resolve('data', 'range-state.json'); // data/ đã có trong .gitignore
-const VN_TZ = 'Asia/Ho_Chi_Minh';
 const WARN_EVERY_MS = 5 * 60_000;
 
 const send = async (text) => Boolean(await sendTelegram(text, { chatId: CHAT_ID }));

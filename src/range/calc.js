@@ -13,8 +13,8 @@
  *   → P25 / P50 (dự kiến) / P75 / P90.
  */
 import { calcATR } from '../indicators/atr.js';
+import { NY_TZ, dateKey, zonedParts } from '../time.js';
 
-const NY_TZ = 'America/New_York';
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const LAG_W = 5; // ~1 tuần
@@ -23,41 +23,6 @@ const MIN_DAYS = 30; // tối thiểu để tính (dưới mức này báo lỗi
 const MIN_HAR_SAMPLES = 120; // ít hơn thì dùng ước lượng đơn giản theo ADR10
 
 /* ============================ Giờ / ngày ============================ */
-
-const fmtCache = new Map();
-const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-const pad2 = (n) => String(n).padStart(2, '0');
-const dateKey = (d) => `${d.year}-${pad2(d.month)}-${pad2(d.day)}`;
-
-/** Ngày giờ của mốc thời gian `ms` theo múi giờ `timeZone` (weekday: 0 = CN … 6 = T7) */
-function zonedParts(ms, timeZone) {
-  let fmt = fmtCache.get(timeZone);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hourCycle: 'h23',
-      weekday: 'short',
-      year: 'numeric',
-      month: 'numeric',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: 'numeric',
-      second: 'numeric',
-    });
-    fmtCache.set(timeZone, fmt);
-  }
-  const o = {};
-  for (const { type, value } of fmt.formatToParts(new Date(ms))) o[type] = value;
-  return {
-    year: +o.year,
-    month: +o.month,
-    day: +o.day,
-    hour: +o.hour % 24,
-    minute: +o.minute,
-    second: +o.second,
-    weekday: WEEKDAY[o.weekday],
-  };
-}
 
 /** Độ lệch (ms) giữa giờ địa phương và UTC tại thời điểm `ms` */
 function tzOffsetMs(ms, timeZone) {
@@ -103,16 +68,6 @@ function nextTradeDate(td) {
   const next = { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), weekday: wd };
   next.key = dateKey(next);
   return next;
-}
-
-/** Vàng đang trong giờ giao dịch? (CN 18:00 → T6 17:00 giờ NY, nghỉ 17:00–18:00 mỗi ngày; không tính lễ) */
-function isMarketHours(nowMs) {
-  const p = zonedParts(nowMs, NY_TZ);
-  const h = p.hour + p.minute / 60;
-  if (p.weekday === 6) return false;
-  if (p.weekday === 0) return h >= 18;
-  if (p.weekday === 5) return h < 17;
-  return h < 17 || h >= 18;
 }
 
 /* ============================ Nến ============================ */
@@ -432,4 +387,4 @@ function backtest(bars, { test = 250, fitWindow = 500, nowMs = Date.now() } = {}
   };
 }
 
-export { MIN_DAYS, zonedParts, dateKey, isMarketHours, buildState, checkTargets, backtest };
+export { MIN_DAYS, buildState, checkTargets, backtest };

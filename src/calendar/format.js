@@ -2,19 +2,15 @@ import { CAL_TZ } from '../config.js';
 
 export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// ===== Giờ theo múi giờ Việt Nam =====
-export const vnDateKey = (d) => d.toLocaleDateString('en-CA', { timeZone: CAL_TZ }); // 2026-11-25
-export const vnHour = (d) =>
-  Number(
-    new Intl.DateTimeFormat('en-GB', { timeZone: CAL_TZ, hour: '2-digit', hourCycle: 'h23' }).format(d),
-  );
-const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-export const vnWeekday = (d) =>
-  WEEKDAY[new Intl.DateTimeFormat('en-US', { timeZone: CAL_TZ, weekday: 'short' }).format(d)]; // 0 = CN … 6 = T7
-export const hhmm = (d) =>
-  d.toLocaleTimeString('en-GB', { timeZone: CAL_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const ddmm = (d) => d.toLocaleDateString('en-GB', { timeZone: CAL_TZ, day: '2-digit', month: '2-digit' });
-const weekday = (d) => d.toLocaleDateString('vi-VN', { timeZone: CAL_TZ, weekday: 'long' });
+// ===== Giờ theo múi giờ Việt Nam (formatter tạo 1 lần, dùng lại) =====
+const vnFormat = (locale, options) => {
+  const fmt = new Intl.DateTimeFormat(locale, { timeZone: CAL_TZ, ...options });
+  return (d) => fmt.format(d);
+};
+export const vnDateKey = vnFormat('en-CA', {}); // 2026-11-25
+export const hhmm = vnFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); // 07:30
+const ddmm = vnFormat('en-GB', { day: '2-digit', month: '2-digit' }); // 25/11
+const weekday = vnFormat('vi-VN', { weekday: 'long' }); // Thứ Tư
 
 // ===== Thành phần chung =====
 const val = (v) => (v ? `<code>${esc(v)}</code>` : '-');

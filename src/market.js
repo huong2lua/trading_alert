@@ -1,20 +1,13 @@
 import { MARKET_CLOSE_HOUR_NY, MARKET_OPEN_HOUR_NY } from './config.js';
+import { NY_TZ, zonedParts } from './time.js';
 
-const NY_FMT = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York',
-  weekday: 'short',
-  hour: 'numeric',
-  hourCycle: 'h23',
-});
-
-// Thị trường vàng có đang mở không (theo giờ New York)
-export function isGoldMarketOpen(date = new Date()) {
-  const o = {};
-  for (const { type, value } of NY_FMT.formatToParts(date)) o[type] = value;
-  const h = Number(o.hour);
-
-  if (o.weekday === 'Sat') return false;
-  if (o.weekday === 'Sun') return h >= MARKET_OPEN_HOUR_NY;
-  if (o.weekday === 'Fri') return h < MARKET_CLOSE_HOUR_NY;
-  return h < MARKET_CLOSE_HOUR_NY || h >= MARKET_OPEN_HOUR_NY; // nghỉ hằng ngày 17:00–18:00
+// Giờ giao dịch vàng (giờ New York, tự theo DST): mở CN 18:00 → T6 17:00, nghỉ hằng ngày 17:00–18:00. Không tính ngày lễ.
+// 'open' | 'break' (nghỉ 17–18h giữa tuần) | 'weekend' (T6 17:00 → CN 18:00)
+export function goldMarketState(ms = Date.now()) {
+  const { weekday: wd, hour: h } = zonedParts(ms, NY_TZ);
+  if (wd === 6 || (wd === 0 && h < MARKET_OPEN_HOUR_NY) || (wd === 5 && h >= MARKET_CLOSE_HOUR_NY)) return 'weekend';
+  return h >= MARKET_CLOSE_HOUR_NY && h < MARKET_OPEN_HOUR_NY ? 'break' : 'open';
 }
+
+/** Thị trường vàng có đang mở không (ms: Unix ms hoặc Date) */
+export const isGoldMarketOpen = (ms = Date.now()) => goldMarketState(ms) === 'open';

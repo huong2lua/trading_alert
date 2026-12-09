@@ -1,13 +1,14 @@
 import { getCandles } from './tradingview/index.js';
 import { SYMBOL, credentials, NY_SESSION_START, NY_SESSION_END } from './config.js';
 import { round } from './utils.js';
+import { NY_TZ, pad2, zonedParts } from './time.js';
 
-const NY_TZ = 'America/New_York';
-
-const nyHour = (d) =>
-  Number(new Intl.DateTimeFormat('en-US', { timeZone: NY_TZ, hour: '2-digit', hourCycle: 'h23' }).format(d));
+const nyHour = (d) => zonedParts(d, NY_TZ).hour;
 // Ngày giao dịch hiển thị theo giờ NY (nến D1/W1 của OANDA mở lúc 17:00 NY)
-const ddmm = (d) => d.toLocaleDateString('en-GB', { timeZone: NY_TZ, day: '2-digit', month: '2-digit' });
+const ddmm = (d) => {
+  const p = zonedParts(d, NY_TZ);
+  return `${pad2(p.day)}/${pad2(p.month)}`;
+};
 const toDate = (sec) => new Date(sec * 1000); // time của TradingView là Unix giây
 
 const hl = (list) =>
