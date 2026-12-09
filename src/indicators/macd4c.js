@@ -1,6 +1,19 @@
 import { MACD_FAST, MACD_SLOW } from '../config.js';
 import { round } from '../utils.js';
-import { ema } from './ema.js';
+
+// EMA seed bằng SMA, giống ta.ema của Pine. Trả về mảng cùng độ dài, null khi chưa đủ dữ liệu
+function ema(values, len) {
+  const out = new Array(values.length).fill(null);
+  if (values.length < len) return out;
+  const k = 2 / (len + 1);
+  let prev = values.slice(0, len).reduce((a, b) => a + b, 0) / len;
+  out[len - 1] = prev;
+  for (let i = len; i < values.length; i++) {
+    prev = values[i] * k + prev * (1 - k);
+    out[i] = prev;
+  }
+  return out;
+}
 
 function macdLine(closes, fast = MACD_FAST, slow = MACD_SLOW) {
   const f = ema(closes, fast);
@@ -31,8 +44,8 @@ export function calcMacd4C(closedCandles) {
 
   const state = stateAt(n - 1);
   const prevState = stateAt(n - 2);
-  const signal = state ? SIGNAL_BY_STATE[state] : null;
-  const prevSignal = prevState ? SIGNAL_BY_STATE[prevState] : null;
+  const signal = signalAt(n - 1);
+  const prevSignal = signalAt(n - 2);
 
   // Đếm lùi số nến liên tiếp cùng màu / cùng tín hiệu (tính lại từ dữ liệu nên không mất khi reconnect)
   const countStreak = (getter, value) => {
@@ -43,14 +56,14 @@ export function calcMacd4C(closedCandles) {
   };
 
   return {
-      macd: round(macd[n - 1], 4),
-      macdState: state,
-      macdPrevState: prevState,
-      macdChanged: state !== null && state !== prevState, // = colorChanged
-      macdSignal: signal, // = isBuySignal / isSellSignal
-      macdPrevSignal: prevSignal,
-      signalChanged: signal !== null && signal !== prevSignal,
-      colorStreak: countStreak(stateAt, state),
-      signalStreak: countStreak(signalAt, signal),
+    macd: round(macd[n - 1], 4),
+    macdState: state,
+    macdPrevState: prevState,
+    macdChanged: state !== null && state !== prevState, // = colorChanged
+    macdSignal: signal, // = isBuySignal / isSellSignal
+    macdPrevSignal: prevSignal,
+    signalChanged: signal !== null && signal !== prevSignal,
+    colorStreak: countStreak(stateAt, state),
+    signalStreak: countStreak(signalAt, signal),
   };
 }

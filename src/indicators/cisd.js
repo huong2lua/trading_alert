@@ -34,11 +34,13 @@ function detect(cs, side, minLen) {
   // Đã có nến đóng vượt mức này sau chuỗi => CISD đã báo ở nến đó, không báo lặp
   for (let i = end + 1; i < t; i++) if (beyond(cs[i])) return null;
 
-  const leg = cs.slice(start, t + 1); // từ nến đầu chuỗi tới nến vừa đóng
+  // Đáy/đỉnh tham khảo SL: từ nến đầu chuỗi tới nến vừa đóng
+  let extreme = buy ? Infinity : -Infinity;
+  for (let i = start; i <= t; i++) extreme = buy ? Math.min(extreme, cs[i].low) : Math.max(extreme, cs[i].high);
   return {
     cisd: side,
     cisdLevel: round(level),
-    cisdExtreme: round(buy ? Math.min(...leg.map((c) => c.low)) : Math.max(...leg.map((c) => c.high))), // đáy/đỉnh tham khảo SL
+    cisdExtreme: round(extreme),
     cisdFromTime: cs[start].time, // giờ mở nến đầu chuỗi (Unix giây)
   };
 }

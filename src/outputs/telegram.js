@@ -13,17 +13,6 @@ if (!TELEGRAM_BOT_TOKEN) {
 export const bot = new Bot(TELEGRAM_BOT_TOKEN);
 bot.api.config.use(autoRetry({ maxRetryAttempts: 3, maxDelaySeconds: 10 }));
 
-export function formatMessage(r) {
-  const icon = r.macdSignal === 'BUY' ? '🟢' : r.macdSignal === 'SELL' ? '🔴' : '⚪';
-  return [
-    `${icon} <b>XAUUSD M15</b> | ${r.time}`,
-    `Độ lớn nến so với ATR: ${r.rangeATR}x`,
-    `range: 0.5 - 0.618 - H/L`,
-    `buy: ${r.lower0500} - ${r.upper0618} - ${r.low}`,
-    `sell: ${r.upper0500} - ${r.upper0618} - ${r.high}`,
-  ].join('\n');
-}
-
 const STATE_LABEL = {
   UP_STRONG: '🟩 Mua mạnh',
   UP_WEAK: '🟢 Mua yếu',

@@ -1,18 +1,18 @@
 import { round } from '../utils.js';
 const LEVELS = [0.382, 0.5, 0.618, 0.786, 1, 2];
+
+// ATR kiểu Wilder (RMA), seed = trung bình len TR đầu. Một vòng, không tạo mảng TR
 export function calcATR(candles, len = 14) {
   if (candles.length < len + 1) return null;
 
-  const tr = [];
+  let atr = 0;
   for (let i = 1; i < candles.length; i++) {
     const { high, low } = candles[i];
     const prevClose = candles[i - 1].close;
-    tr.push(Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose)));
-  }
-
-  let atr = tr.slice(0, len).reduce((a, b) => a + b, 0) / len;
-  for (let i = len; i < tr.length; i++) {
-    atr = (atr * (len - 1) + tr[i]) / len;
+    const tr = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
+    if (i > len) atr = (atr * (len - 1) + tr) / len;
+    else if (i < len) atr += tr;
+    else atr = (atr + tr) / len;
   }
   return atr;
 }
