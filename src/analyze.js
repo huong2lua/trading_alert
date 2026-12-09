@@ -3,6 +3,7 @@ import { round } from './utils.js';
 import { calcATR, calcLevels } from './indicators/atr.js';
 import { calcMacd4C } from './indicators/macd4c.js';
 import { calcCisd } from './indicators/cisd.js';
+import { calcDayLevels } from './indicators/levels.js';
 
 // closedCandles: cũ -> mới, phần tử cuối là nến vừa đóng
 export function analyzeClosedCandle(closedCandles) {
@@ -19,6 +20,7 @@ export function analyzeClosedCandle(closedCandles) {
     rangeATR2: atr > 0 ? round((closed.high - closed.low) / atr, 2) : null, // độ lớn nến so với ATR (Pine: na khi ATR = 0)
     ...calcMacd4C(closedCandles),
     ...calcCisd(closedCandles),
+    ...calcDayLevels(closedCandles), // PDH/PDL/NYH/NYL của phiên D1 trước
     ...calcLevels(closed.close, atr),
   };
 }

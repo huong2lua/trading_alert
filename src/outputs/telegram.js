@@ -5,6 +5,7 @@ import { getTpR } from '../settings.js';
 import { VN_TZ, pad2, zonedParts } from '../time.js';
 import { OPTIONS, SIDES, orderPlans, orderText } from '../orders.js';
 import { LEVEL_KEYS } from '../indicators/atr.js';
+import { touchedLevels } from '../indicators/levels.js';
 
 if (!TELEGRAM_BOT_TOKEN) {
   throw new Error('Thiếu TELEGRAM_BOT_TOKEN trong .env');
@@ -45,6 +46,12 @@ function cisdLine(r) {
     ? `🔃 #CISD 🟢 <b>TĂNG</b>: đóng trên <code>${r.cisdLevel}</code>`
     : `🔃 #CISD 🔴 <b>GIẢM</b>: đóng dưới <code>${r.cisdLevel}</code>`;
 }
+
+// Mức thanh khoản phiên D1 trước (PDH/NYH/NYL/PDL, xem indicators/levels.js) mà High–Low nến vừa đóng chạm tới,
+// mỗi mức 1 dòng từ cao xuống thấp: nến đóng trên hay dưới mức. Không chạm mức nào => không có dòng
+const CLOSE_SIDE = { above: 'đóng trên', below: 'đóng dưới', at: 'đóng đúng mức' };
+const levelLines = (r) =>
+  touchedLevels(r).map((t) => `💧 Chạm ${t.names.join('/')} <code>${t.level}</code>: ${CLOSE_SIDE[t.side]}`);
 
 // Tag giờ gửi tin (giờ VN), vd #T0715 #D09122026
 function timeTags() {
@@ -92,7 +99,7 @@ function adviceLines(a, r) {
 }
 
 // ATR và độ lớn nến vừa đóng (High − Low) tính theo ATR
-const candleLine = (r) => `ATR ${r.atr} · Nến ${r.rangeATR2 ?? '–'} xATR`;
+const candleLine = (r) => `Nến: ${r.rangeATR2 ?? '–'} x.ATR(${r.atr})`;
 
 // advice: kết quả getAdvice (src/advisor/index.js), null => không có mục đề xuất
 export function formatMessage0(r, { mode = 'color', advice = null } = {}) {
@@ -102,6 +109,7 @@ export function formatMessage0(r, { mode = 'color', advice = null } = {}) {
     `${timeTags()} ${status}`,
     detail,
     cisdLine(r),
+    ...levelLines(r),
     '',
     ...adv,
     candleLine(r),

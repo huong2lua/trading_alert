@@ -53,6 +53,7 @@ ATR 7.534 · Nến 1.6 xATR
 
 | Dòng | Ý nghĩa |
 | --- | --- |
+| **💧 Chạm …** | Chỉ có khi High–Low của nến vừa đóng chạm mức thanh khoản của phiên D1 trước (cùng các mức /liq báo): PDH/PDL là High/Low phiên D1 trước, NYH/NYL là High/Low 8h–17h NY của phiên đó. Mỗi mức bị chạm là 1 dòng, xếp từ cao xuống thấp, cho biết nến đóng trên hay dưới mức. Hai mức trùng giá gộp làm một, vd `💧 Chạm PDH/NYH 3801.34: đóng trên`. |
 | **ĐỀ XUẤT** | Nên bấm nút nào, kèm entry (bấm để copy). CHỜ nghĩa là chưa nút nào có lợi thế, kèm lý do: "D1 đi ngang" hoặc "MACD ngược xu hướng D1". |
 | **69 phiên: a / b / c** | 69 là số phiên có trong thống kê. a / b / c là EV trên lịch sử của 3 nút trong đúng nhóm hiện tại, theo thứ tự Close / Good / Deep (trùng thứ tự 3 cột nút). EV là lãi/lỗ trung bình mỗi tín hiệu tính theo R (1R = số tiền rủi ro trên nút, mặc định 25$), không khớp tính là 0. |
 | **ATR · Nến xATR** | ATR14 của khung tín hiệu, và biên độ nến vừa đóng (High − Low) gấp bao nhiêu lần ATR. |
