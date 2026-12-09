@@ -46,6 +46,11 @@ export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (ph
 // ===== /liq: phiên New York (giờ America/New_York, tự theo DST) =====
 export const NY_SESSION_START = 8; // 08:00 NY
 export const NY_SESSION_END = 17; // 17:00 NY
+// ===== Đề xuất entry trong tin M15 (src/advisor, xem src/advisor/README.md) =====
+export const ADVISOR_TREND_EMA = 20; // xu hướng D1 = giá so với EMA20 của các nến D1 đã đóng
+export const ADVISOR_NEUTRAL_ATR = 0.3; // giá cách EMA trong ±0.3 ATR D1 => D1 đi ngang
+export const ADVISOR_SPREAD = 0.2; // spread vàng giả định khi mô phỏng lại 6 nút (giá TradingView là bid)
+export const ADVISOR_REFRESH_NY = 17; // 17:05 giờ NY (nến D1 vừa đóng): tải lại nến, tính lại thống kê
 // ===== Bridge: các cặp được phép bắn lệnh =====
 // Lệnh có tiền tố cặp: "BTC BUY 95000 SL 94200 R25", "EU SL 1.0830". Không ghi => BRIDGE_DEFAULT_SYMBOL.
 // key = tên gửi EA (EA tự dò hậu tố broker: BTCUSDm, EURUSD.c, ...). digits: làm tròn nút copy. beOffset: đơn vị giá.

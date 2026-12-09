@@ -5,10 +5,12 @@ import { startBot } from './bot.js';
 import { startCalendar } from './calendar/scheduler.js';
 import { startBridge } from './bridge/tcp.js';
 import { startRange } from './range/scheduler.js';
+import { startAdvisor } from './advisor/index.js';
 
 startBot(); // nhận lệnh /today, /week
 startCalendar(); // bản tin 7h + báo trước 30 phút
 startRange(); // biên độ ngày: báo cáo 7h T2–T6 + cảnh báo P50/P90
+startAdvisor(); // đề xuất entry trong tin M15: thống kê ~100 ngày, tải lại 17:05 NY mỗi ngày
 startBridge(); // TCP cho EA MT5 nhận lệnh từ bot
 
 // Lỗi liên tục (phiên không nhận được dữ liệu: sai đăng nhập, bị chặn...) => giãn dần thời gian thử lại

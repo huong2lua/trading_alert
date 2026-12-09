@@ -16,6 +16,7 @@ import {
 import { analyzeClosedCandle } from './analyze.js';
 import { staleWatchdog } from './market.js';
 import { formatMessage0, sendTelegram, forwardTelegram, buildKeyboard } from './outputs/telegram.js';
+import { getAdvice } from './advisor/index.js';
 
 // Gửi tin cho nến vừa đóng; đổi trạng thái hoặc có CISD thì forward sang kênh B
 function publish(result) {
@@ -25,7 +26,8 @@ function publish(result) {
   if (SEND_ONLY_ON_CHANGE && !changed && !hasCisd) return;
 
   // console.log(result); // open only when test
-  sendTelegram(formatMessage0(result, { mode: CHANGE_MODE }), {
+  const advice = getAdvice(result); // mục đề xuất trong tin; không bao giờ throw, lỗi => null (tin vẫn gửi)
+  sendTelegram(formatMessage0(result, { mode: CHANGE_MODE, advice }), {
     replyMarkup: buildKeyboard(result),
     silent: SILENT_WHEN_UNCHANGED && !changed, // chỉ có chuông khi đổi trạng thái
   }).then((msg) => {

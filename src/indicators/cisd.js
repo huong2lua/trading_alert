@@ -34,18 +34,10 @@ function detect(cs, side, minLen) {
   // Đã có nến đóng vượt mức này sau chuỗi => CISD đã báo ở nến đó, không báo lặp
   for (let i = end + 1; i < t; i++) if (beyond(cs[i])) return null;
 
-  // Đáy/đỉnh tham khảo SL: từ nến đầu chuỗi tới nến vừa đóng
-  let extreme = buy ? Infinity : -Infinity;
-  for (let i = start; i <= t; i++) extreme = buy ? Math.min(extreme, cs[i].low) : Math.max(extreme, cs[i].high);
-  return {
-    cisd: side,
-    cisdLevel: round(level),
-    cisdExtreme: round(extreme),
-    cisdFromTime: cs[start].time, // giờ mở nến đầu chuỗi (Unix giây)
-  };
+  return { cisd: side, cisdLevel: round(level) };
 }
 
-const NONE = { cisd: null, cisdLevel: null, cisdExtreme: null, cisdFromTime: null };
+const NONE = { cisd: null, cisdLevel: null };
 
 // CISD tại nến vừa đóng. 2 chiều chỉ có thể cùng xảy ra khi có gap giá, khi đó lấy CISD tăng
 export function calcCisd(closedCandles, minLen = MIN_SERIES_LEN) {
