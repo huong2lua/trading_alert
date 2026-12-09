@@ -64,7 +64,6 @@ export function createRangeService(opts = {}) {
     ...opts,
   };
   let bars = [];
-  let lastUpdate = 0;
   let watcher = null;
   let running = false;
   let watchdog = null;
@@ -76,12 +75,12 @@ export function createRangeService(opts = {}) {
 
   function onData(candles) {
     bars = candles;
-    lastUpdate = Date.now();
     watchdog?.touch();
     if (bars.length >= MIN_DAYS) while (waiters.length) waiters.shift()();
-    if (lastUpdate - lastAlertCheck >= cfg.alertCheckMs) {
-      lastAlertCheck = lastUpdate;
-      checkAlerts(lastUpdate);
+    const now = Date.now();
+    if (now - lastAlertCheck >= cfg.alertCheckMs) {
+      lastAlertCheck = now;
+      checkAlerts(now);
     }
   }
 
@@ -181,14 +180,6 @@ export function createRangeService(opts = {}) {
     getState(nowMs = Date.now()) {
       return buildState(bars, nowMs, { fitWindow: cfg.fitWindow });
     },
-    /** Báo cáo đầy đủ (HTML). Lỗi thì trả câu báo lỗi. */
-    reportText(nowMs = Date.now()) {
-      try {
-        return reportText(api.getState(nowMs), cfg);
-      } catch (err) {
-        return errorText(err);
-      }
-    },
     /** 2–3 dòng biên độ gắn vào tín hiệu. Lỗi thì trả '' để không làm hỏng tin tín hiệu. */
     signalText(sig, nowMs = Date.now()) {
       try {
@@ -202,8 +193,6 @@ export function createRangeService(opts = {}) {
     onAlert(cb) {
       alertCallbacks.push(cb);
     },
-    lastUpdate: () => lastUpdate,
-    bars: () => bars,
   };
   return api;
 }

@@ -27,14 +27,16 @@ const send = async (text) => Boolean(await sendTelegram(text, { chatId: CHAT_ID 
 
 /* ---------------- Báo cáo buổi sáng (chống gửi trùng kể cả khi khởi động lại) ---------------- */
 
-const readLastReport = () => {
+// Ngày đã gửi báo cáo: đọc file 1 lần lúc khởi động, sau đó giữ trong bộ nhớ (tick 20 giây/lần không đọc đĩa)
+let lastReport = (() => {
   try {
     return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).lastReport || '';
   } catch {
     return '';
   }
-};
+})();
 const writeLastReport = (key) => {
+  lastReport = key;
   try {
     fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
     fs.writeFileSync(STATE_FILE, JSON.stringify({ lastReport: key }));
@@ -60,7 +62,7 @@ async function morningTick(svc) {
   const mins = vn.hour * 60 + vn.minute;
   if (mins < REPORT_MIN || mins >= REPORT_MIN + CATCHUP_MIN) return;
   const key = dateKey(vn);
-  if (readLastReport() === key) return;
+  if (lastReport === key) return;
   let text;
   try {
     text = reportText(svc.getState(now), svc.config);
@@ -109,8 +111,6 @@ export function startRange() {
   console.log(`[range] Bot biên độ ${svc.config.symbol} đang chạy · ${reportInfo} · cảnh báo: ${alertInfo}`);
   return svc;
 }
-
-export const stopRange = () => service?.stop();
 
 /** Báo cáo cho lệnh /range: dùng dữ liệu đang theo dõi, chưa có thì tải nến mới */
 export async function rangeNow() {
