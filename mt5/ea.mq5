@@ -1,5 +1,5 @@
 #property strict
-#property version "6.31"
+#property version "6.32"
 
 // Nhận lệnh từ bot Telegram (repo fx, src/bridge/tcp.js) qua TCP.
 // Mỗi dòng là một JSON phẳng:
@@ -63,7 +63,7 @@ int      g_socket               = INVALID_HANDLE;
 string   g_socket_buffer        = "";
 datetime g_last_connect_attempt = 0;
 datetime g_last_heartbeat       = 0;
-datetime g_last_symbol_attempt  = 0;
+datetime g_last_second          = 0;   // OnTimer: việc định kỳ (dò symbol, chart, expiry) chạy 1 lần/giây
 string   g_trade_symbol         = "";
 
 // Cache symbol khác vàng: tên chuẩn (BTCUSD) -> tên thật của broker (BTCUSDm)
@@ -73,20 +73,20 @@ string   g_sym_real[];
 bool     g_chart_recovering     = false;
 bool     g_pending_chart        = false;
 datetime g_last_chart_recovery  = 0;
-datetime g_last_expiry_check    = 0;
 
 //================ LOG / STRING =================//
-
-void Log(const string msg)
-{
-   if(DEBUG_LOG)
-      Print(TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS), " | ", msg);
-}
 
 // Log quan trọng (vào lệnh, từ chối lệnh) luôn in ra, không phụ thuộc DEBUG_LOG.
 void Info(const string msg)
 {
    Print(TimeToString(TimeCurrent(), TIME_DATE | TIME_SECONDS), " | ", msg);
+}
+
+// Log chi tiết: chỉ in khi DEBUG_LOG = true.
+void Log(const string msg)
+{
+   if(DEBUG_LOG)
+      Info(msg);
 }
 
 string Trim(string value)
@@ -96,8 +96,10 @@ string Trim(string value)
    return value;
 }
 
-string ToUpperCopy(string value)
+// Bỏ khoảng trắng hai đầu rồi viết hoa.
+string Upper(string value)
 {
+   value = Trim(value);
    StringToUpper(value);
    return value;
 }
@@ -144,7 +146,7 @@ string ResolveGoldSymbol()
    {
       string symbol = SymbolName(i, true);
 
-      if(StringFind(ToUpperCopy(symbol), "XAU") != 0)
+      if(StringFind(Upper(symbol), "XAU") != 0)
          continue;
 
       if(TrySelect(symbol))
@@ -162,7 +164,7 @@ string ResolveGoldSymbol()
 // Cặp khác: thử đúng tên, rồi quét mọi symbol của broker lấy cái đầu tiên bắt đầu bằng tên chuẩn.
 string ResolveSymbolFor(string base)
 {
-   base = ToUpperCopy(Trim(base));
+   base = Upper(base);
 
    if(base == "" || base == "XAUUSD")
    {
@@ -172,16 +174,15 @@ string ResolveSymbolFor(string base)
       return g_trade_symbol;
    }
 
-   for(int i = 0; i < ArraySize(g_sym_base); i++)
-   {
-      if(g_sym_base[i] != base)
-         continue;
+   // Vị trí trong cache (n = chưa có)
+   int n   = ArraySize(g_sym_base);
+   int idx = 0;
 
-      if(IsUsableSymbol(g_sym_real[i]))
-         return g_sym_real[i];
+   while(idx < n && g_sym_base[idx] != base)
+      idx++;
 
-      break;
-   }
+   if(idx < n && IsUsableSymbol(g_sym_real[idx]))
+      return g_sym_real[idx];
 
    string found = "";
 
@@ -195,7 +196,7 @@ string ResolveSymbolFor(string base)
       {
          string symbol = SymbolName(i, false);
 
-         if(StringFind(ToUpperCopy(symbol), base) == 0 && TrySelect(symbol))
+         if(StringFind(Upper(symbol), base) == 0 && TrySelect(symbol))
             found = symbol;
       }
    }
@@ -206,20 +207,13 @@ string ResolveSymbolFor(string base)
       return "";
    }
 
-   int n = ArraySize(g_sym_base);
-   int idx = n;
-
-   for(int i = 0; i < n; i++)
-      if(g_sym_base[i] == base)
-         idx = i;
-
    if(idx == n)
    {
       ArrayResize(g_sym_base, n + 1);
       ArrayResize(g_sym_real, n + 1);
+      g_sym_base[idx] = base;
    }
 
-   g_sym_base[idx] = base;
    g_sym_real[idx] = found;
 
    Log(StringFormat("SYMBOL RESOLVED | %s -> %s", base, found));
@@ -338,7 +332,7 @@ double RiskCurrencyFactor()
    if(RISK_CURRENCY_FACTOR > 0.0)
       return RISK_CURRENCY_FACTOR;
 
-   string currency = ToUpperCopy(AccountInfoString(ACCOUNT_CURRENCY));
+   string currency = Upper(AccountInfoString(ACCOUNT_CURRENCY));
 
    if(currency == "USC" || currency == "USX" || StringFind(currency, "CENT") >= 0)
       return 100.0;
@@ -477,14 +471,9 @@ void ProcessSignalJson(string json);
 
 void ReadSignalSocket()
 {
+   // true = socket đang kết nối (vừa kiểm SocketIsConnected hoặc vừa kết nối + gửi HELLO xong)
    if(!ConnectSignalSocket())
       return;
-
-   if(!SocketIsConnected(g_socket))
-   {
-      CloseSignalSocket("disconnected");
-      return;
-   }
 
    uint available = SocketIsReadable(g_socket);
 
@@ -556,17 +545,29 @@ void ReadSignalSocket()
 //================ SIMPLE JSON PARSER =================//
 // Chỉ dùng cho JSON phẳng do server tự sinh. Không hỗ trợ object lồng / mảng.
 
-string GetString(string json, string key)
+bool HasKey(const string json, const string key)
+{
+   return StringFind(json, "\"" + key + "\"") >= 0;
+}
+
+// Vị trí ngay sau dấu ":" của key; không có key => -1
+int ValuePos(const string json, const string key)
 {
    int keyPosition = StringFind(json, "\"" + key + "\"");
    if(keyPosition < 0)
-      return "";
+      return -1;
 
    int colonPosition = StringFind(json, ":", keyPosition);
-   if(colonPosition < 0)
+   return (colonPosition < 0) ? -1 : colonPosition + 1;
+}
+
+string GetString(const string json, const string key)
+{
+   int valueStart = ValuePos(json, key);
+   if(valueStart < 0)
       return "";
 
-   int quoteStart = StringFind(json, "\"", colonPosition + 1);
+   int quoteStart = StringFind(json, "\"", valueStart);
    if(quoteStart < 0)
       return "";
 
@@ -579,18 +580,13 @@ string GetString(string json, string key)
    return StringSubstr(json, quoteStart, quoteEnd - quoteStart);
 }
 
-double GetDouble(string json, string key)
+double GetDouble(const string json, const string key)
 {
-   int keyPosition = StringFind(json, "\"" + key + "\"");
-   if(keyPosition < 0)
+   int valueStart = ValuePos(json, key);
+   if(valueStart < 0)
       return 0.0;
 
-   int colonPosition = StringFind(json, ":", keyPosition);
-   if(colonPosition < 0)
-      return 0.0;
-
-   int valueStart = colonPosition + 1;
-   int valueEnd   = StringFind(json, ",", valueStart);
+   int valueEnd = StringFind(json, ",", valueStart);
 
    if(valueEnd < 0)
       valueEnd = StringFind(json, "}", valueStart);
@@ -642,20 +638,20 @@ bool BeOffsetForSymbol(const string posSymbol, const string json, double &offset
       base = "XAUUSD";
    else
    {
-      string upper = ToUpperCopy(posSymbol);
+      string upper = Upper(posSymbol);
       string bases[];
       int n = StringSplit(GetString(json, "bases"), ',', bases);
 
       for(int i = 0; i < n && base == ""; i++)
       {
-         string b = ToUpperCopy(Trim(bases[i]));
+         string b = Upper(bases[i]);
 
          if(b != "" && StringFind(upper, b) == 0)
             base = b;
       }
    }
 
-   if(base == "" || StringFind(json, "\"off_" + base + "\"") < 0)
+   if(base == "" || !HasKey(json, "off_" + base))
       return false;
 
    offset = GetDouble(json, "off_" + base);
@@ -890,13 +886,6 @@ string ExpiryVarName(const ulong ticket)
 
 void CheckManagedExpiry()
 {
-   datetime nowLocal = TimeLocal();
-
-   if(nowLocal == g_last_expiry_check)
-      return;
-
-   g_last_expiry_check = nowLocal;
-
    string   prefix = ExpiryVarPrefix();
    datetime now    = TimeTradeServer();
 
@@ -956,11 +945,12 @@ bool PlaceLimit(const bool isBuy,
                      ? (datetime)(TimeTradeServer() + (long)expMin * 60)
                      : (datetime)0;
 
+   // = trade.BuyLimit / SellLimit (lot > 0 và symbol đã kiểm tra trước khi gọi)
+   ENUM_ORDER_TYPE orderType = isBuy ? ORDER_TYPE_BUY_LIMIT : ORDER_TYPE_SELL_LIMIT;
+
    ResetLastError();
 
-   bool ok = isBuy
-      ? trade.BuyLimit(lot, entry, symbol, stopLoss, takeProfit, timeType, expiry, COMMENT_TXT)
-      : trade.SellLimit(lot, entry, symbol, stopLoss, takeProfit, timeType, expiry, COMMENT_TXT);
+   bool ok = trade.OrderOpen(symbol, orderType, lot, 0.0, entry, stopLoss, takeProfit, timeType, expiry, COMMENT_TXT);
 
    // Broker không nhận expiry (hạn quá ngắn / không hỗ trợ) => đặt GTC rồi EA tự hủy khi tới hạn
    if(!ok && timeType == ORDER_TIME_SPECIFIED)
@@ -970,9 +960,7 @@ bool PlaceLimit(const bool isBuy,
 
       ResetLastError();
 
-      ok = isBuy
-         ? trade.BuyLimit(lot, entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0, COMMENT_TXT)
-         : trade.SellLimit(lot, entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0, COMMENT_TXT);
+      ok = trade.OrderOpen(symbol, orderType, lot, 0.0, entry, stopLoss, takeProfit, ORDER_TIME_GTC, 0, COMMENT_TXT);
 
       if(ok && trade.ResultOrder() > 0)
       {
@@ -1095,7 +1083,7 @@ void ProcessSignalJson(string json)
    if(StringLen(json) < 2 || StringFind(json, "{") < 0)
       return;
 
-   string type = ToUpperCopy(Trim(GetString(json, "type")));
+   string type = Upper(GetString(json, "type"));
    string base = GetString(json, "sym");
 
    if(type != "BUY" && type != "SELL" && type != "SL" && type != "TP" &&
@@ -1105,47 +1093,39 @@ void ProcessSignalJson(string json)
       return;
    }
 
-   // Tiền tố ALL: CLOSE / CANCEL / BE trên mọi cặp (symbol rỗng).
-   bool allSymbols = (ToUpperCopy(Trim(base)) == "ALL");
+   // symbol rỗng = tiền tố ALL: CLOSE / CANCEL / BE trên mọi cặp (không dò symbol).
+   string symbol = "";
 
-   if(allSymbols)
+   if(Upper(base) == "ALL")
    {
       if(type != "CLOSE" && type != "CANCEL" && type != "BE")
       {
          Info(StringFormat("REJECTED | %s | ALL chỉ dùng với CLOSE, CANCEL, BE | %s", type, json));
          return;
       }
-
-      if(type == "BE")
-         ApplyLevel(type, 0.0, "", 0.0, json);
-      else if(type == "CANCEL")
-         CancelPendingOrders("");
-      else
-         ClosePositions(ToUpperCopy(Trim(GetString(json, "side"))), "");
-
-      return;
    }
-
-   string symbol = ResolveSymbolFor(base);
-
-   if(symbol == "")
+   else
    {
-      Info(StringFormat("REJECTED | %s | không tìm thấy symbol %s trên broker | %s",
-                        type, base == "" ? "XAUUSD" : base, json));
-      return;
+      symbol = ResolveSymbolFor(base);
+
+      if(symbol == "")
+      {
+         Info(StringFormat("REJECTED | %s | không tìm thấy symbol %s trên broker | %s",
+                           type, base == "" ? "XAUUSD" : base, json));
+         return;
+      }
    }
 
    if(type == "BUY" || type == "SELL")
       PlaceSignalOrder(type == "BUY", json, symbol);
    else if(type == "SL" || type == "TP")
       ApplyLevel(type, GetDouble(json, "price"), symbol, 0.0);
-   else if(type == "BE")
-      ApplyLevel(type, 0.0, symbol,
-                 StringFind(json, "\"offset\"") >= 0 ? GetDouble(json, "offset") : BE_OFFSET_PRICE);
+   else if(type == "BE")   // "offset" có trong JSON thì dùng (kể cả 0); ALL BE lấy off_<CẶP> theo từng position
+      ApplyLevel(type, 0.0, symbol, HasKey(json, "offset") ? GetDouble(json, "offset") : BE_OFFSET_PRICE, json);
    else if(type == "CANCEL")
       CancelPendingOrders(symbol);
-   else
-      ClosePositions(ToUpperCopy(Trim(GetString(json, "side"))), symbol);
+   else                    // CLOSE: side BUY / SELL, thiếu hoặc ALL = cả hai chiều
+      ClosePositions(Upper(GetString(json, "side")), symbol);
 }
 
 //================ INIT / DEINIT =================//
@@ -1248,7 +1228,7 @@ void OnTimer()
       trade.SetExpertMagicNumber(MAGIC);
 
       g_trade_symbol         = "";
-      g_last_symbol_attempt  = 0;
+      g_last_second          = 0;   // tick sau dò lại symbol vàng ngay
       ArrayResize(g_sym_base, 0);
       ArrayResize(g_sym_real, 0);
       g_last_connect_attempt = 0;
@@ -1265,32 +1245,37 @@ void OnTimer()
       return;
    }
 
-   if(!IsUsableSymbol(g_trade_symbol))
-   {
-      datetime now = TimeLocal();
+   // Việc định kỳ chỉ cần 1 lần/giây; socket vẫn đọc mỗi tick (SOCKET_TIMER_MS)
+   datetime now         = TimeLocal();
+   bool     everySecond = (now != g_last_second);
 
-      if(now - g_last_symbol_attempt >= 2)
+   if(everySecond)
+   {
+      g_last_second = now;
+
+      if(!IsUsableSymbol(g_trade_symbol))
       {
-         g_last_symbol_attempt = now;
          g_trade_symbol = ResolveGoldSymbol();
 
          if(g_trade_symbol != "")
             Log("TRADE SYMBOL RESOLVED | " + g_trade_symbol);
       }
-   }
 
-   SyncChartSymbol();
+      SyncChartSymbol();
 
-   if(g_pending_chart &&
-      IsUsableSymbol(g_trade_symbol) &&
-      Symbol() == g_trade_symbol)
-   {
-      g_pending_chart = false;
+      if(g_pending_chart &&
+         IsUsableSymbol(g_trade_symbol) &&
+         Symbol() == g_trade_symbol)
+      {
+         g_pending_chart = false;
 
-      Log(StringFormat("CHART RECOVERY COMPLETED | chartSymbol=%s | tradeSymbol=%s",
-                       Symbol(), g_trade_symbol));
+         Log(StringFormat("CHART RECOVERY COMPLETED | chartSymbol=%s | tradeSymbol=%s",
+                          Symbol(), g_trade_symbol));
+      }
    }
 
    ReadSignalSocket();
-   CheckManagedExpiry();
+
+   if(everySecond)
+      CheckManagedExpiry();
 }
