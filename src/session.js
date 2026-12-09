@@ -1,4 +1,4 @@
-import { TradingViewClient } from '@mathieuc/tradingview';
+import { TradingViewClient } from './tradingview/index.js';
 import {
   SYMBOL,
   TIMEFRAME,

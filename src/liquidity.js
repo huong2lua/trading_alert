@@ -1,4 +1,4 @@
-import { getCandles } from '@mathieuc/tradingview';
+import { getCandles } from './tradingview/index.js';
 import { SYMBOL, credentials, NY_SESSION_START, NY_SESSION_END } from './config.js';
 import { round } from './utils.js';
 

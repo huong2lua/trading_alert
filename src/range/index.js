@@ -9,7 +9,7 @@
 //   const range = createRangeService().start();
 //   range.onAlert((html) => sendTelegram(html));
 //   text += '\n\n' + range.signalText({ side: 'BUY', entry, tps: [tp] });
-import { getCandles, watchCandles } from '@mathieuc/tradingview';
+import { getCandles, watchCandles } from '../tradingview/index.js';
 import { SYMBOL, credentials, RECONNECT_DELAY_MS, STALE_TIMEOUT_MS, WATCHDOG_TICK_MS } from '../config.js';
 import { sleep } from '../utils.js';
 import { MIN_DAYS, buildState, isMarketHours } from './calc.js';

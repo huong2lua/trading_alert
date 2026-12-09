@@ -1,7 +1,7 @@
 // Kiểm tra CISD: vài chuỗi nến giả lập, rồi chạy lại trên nến thật của ~2 ngày gần nhất
 // đúng như session.js làm mỗi lần nến đóng. Không gửi gì lên Telegram.
 // Phần tải nến cần mạng, không cần .env. Có TELEGRAM_BOT_TOKEN thì in thêm tin mẫu (HTML).
-import { getCandles } from '@mathieuc/tradingview';
+import { getCandles } from './src/tradingview/index.js';
 import { SYMBOL, TIMEFRAME, HISTORY, CHANGE_MODE, TELEGRAM_BOT_TOKEN, credentials } from './src/config.js';
 import { calcCisd } from './src/indicators/cisd.js';
 import { analyzeClosedCandle } from './src/analyze.js';
