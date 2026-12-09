@@ -8,7 +8,7 @@ import { ChartSession } from './chart.js';
 const WS_URL = 'wss://data.tradingview.com/socket.io/websocket?from=chart&type=chart';
 const ORIGIN = 'https://www.tradingview.com';
 const USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
 const CONNECT_TIMEOUT_MS = 20_000;
 const INACTIVITY_TIMEOUT_MS = 60_000; // server gửi heartbeat đều đặn; im lặng lâu hơn => socket treo
 const CLOSE_TIMEOUT_MS = 3_000; // server không xác nhận đóng => tự huỷ socket
