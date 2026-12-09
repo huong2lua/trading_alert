@@ -14,100 +14,79 @@ import {
   credentials,
 } from './config.js';
 import { analyzeClosedCandle } from './analyze.js';
-import { isGoldMarketOpen } from './market.js';
+import { staleWatchdog } from './market.js';
 import { formatMessage0, sendTelegram, forwardTelegram, buildKeyboard } from './outputs/telegram.js';
 
-// Một phiên kết nối. Resolve khi kết nối đóng/lỗi
-export function runSession() {
-  return new Promise(async (resolve) => {
-    const client = new TradingViewClient({ credentials });
-    let currentOpenTime = null; // time của nến đang chạy
-    let finished = false;
-    let lastUpdateAt = Date.now();
-    let watchdog = null;
+// Gửi tin cho nến vừa đóng; đổi trạng thái hoặc có CISD thì forward sang kênh B
+function publish(result) {
+  if (!result) return;
+  const changed = CHANGE_MODE === 'signal' ? result.signalChanged : result.macdChanged;
+  const hasCisd = Boolean(result.cisd);
+  if (SEND_ONLY_ON_CHANGE && !changed && !hasCisd) return;
 
-    const finish = async () => {
-      if (finished) return;
-      finished = true;
-      clearInterval(watchdog);
-      try {
-        await client.close();
-      } catch {}
-      resolve();
-    };
+  // console.log(result); // open only when test
+  sendTelegram(formatMessage0(result, { mode: CHANGE_MODE }), {
+    replyMarkup: buildKeyboard(result),
+    silent: SILENT_WHEN_UNCHANGED && !changed, // chỉ có chuông khi đổi trạng thái
+  }).then((msg) => {
+    if ((changed || hasCisd) && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
+  });
+}
 
-    client.on('error', (err) => console.error('Client error:', err.code ?? '', err.message));
-    client.on('close', () => finish());
+/**
+ * Một phiên kết nối TradingView, kết thúc khi kết nối đóng (mất mạng, chart lỗi, treo quá lâu).
+ * Không bao giờ throw. Trả true nếu phiên đã nhận được dữ liệu (index.js dựa vào đó để giãn thời gian thử lại).
+ */
+export async function runSession() {
+  const client = new TradingViewClient({ credentials });
+  const closed = new Promise((resolve) => client.on('close', resolve)); // tạo trước khi await để không lỡ sự kiện
+  client.on('error', (err) => console.error('Client error:', err.code ?? '', err.message));
+  let gotData = false;
+  let watchdog;
 
-    try {
-      await client.ready;
-      console.log('isAuthenticated:', client.isAuthenticated);
-    } catch (err) {
-      console.error('Kết nối thất bại:', err.message);
-      return finish();
-    }
-
+  try {
+    await client.ready;
+    console.log(`TradingView: ${credentials ? 'đăng nhập' : 'ẩn danh'}`);
     const chart = client.createChart();
 
+    // Lỗi chart bất kỳ (mất kết nối, lỗi mã, lỗi series...) => đóng phiên để index.js kết nối lại
     chart.on('error', (err) => {
       console.error('Chart error:', err.code, err.message);
-      if (err.code === 'DISCONNECTED') finish();
+      client.close();
+    });
+    chart.on('symbolLoaded', (info) => console.log(`Symbol loaded => ${info.pro_name ?? SYMBOL}`));
+
+    // Socket có thể treo mà không bắn 'close' => tự đóng (chỉ tính lúc thị trường mở)
+    watchdog = staleWatchdog(STALE_TIMEOUT_MS, WATCHDOG_TICK_MS, (idle) => {
+      console.error(`Không có update ${Math.round(idle / 60_000)} phút, kết nối lại...`);
+      client.close();
     });
 
-    chart.on('symbolLoaded', (info) => {
-      console.log(`Symbol loaded => ${info.pro_name ?? SYMBOL}`);
-    });
-
+    let openTime = null; // time của nến đang chạy
     chart.on('update', () => {
-      lastUpdateAt = Date.now();
-      const candles = chart.candles; // cũ -> mới, phần tử cuối là nến đang chạy
-      if (candles.length < MACD_SLOW + 3) return;
-
-      const forming = candles[candles.length - 1];
+      watchdog.touch();
+      gotData = true;
+      if (chart.candleCount < MACD_SLOW + 3) return;
+      const forming = chart.lastCandle; // mỗi tick chỉ đọc nến cuối, không copy cả mảng
 
       // Lần đầu: chỉ ghi nhận nến đang chạy
-      if (currentOpenTime === null) {
-        currentOpenTime = forming.time;
+      if (openTime === null) {
+        openTime = forming.time;
         return;
       }
-
       // Nến mới mở => nến trước đó vừa đóng
-      if (forming.time === currentOpenTime) return;
-      currentOpenTime = forming.time;
-
-      const result = analyzeClosedCandle(candles.slice(0, -1));
-      if (!result) return;
-      const changed = CHANGE_MODE === 'signal' ? result.signalChanged : result.macdChanged;
-      const hasCisd = Boolean(result.cisd);
-      if (SEND_ONLY_ON_CHANGE && !changed && !hasCisd) return;
-
-      // console.log(result); // open only when test
-      const text = formatMessage0(result, { mode: CHANGE_MODE });
-      if (text) {
-        sendTelegram(text, {
-          replyMarkup: buildKeyboard(result),
-          silent: SILENT_WHEN_UNCHANGED && !changed, // chỉ có chuông khi đổi trạng thái
-        }).then((msg) => {
-          // Đổi màu hoặc có CISD => forward tin vừa gửi ở kênh A sang kênh B
-          if ((changed || hasCisd) && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
-        });
-      }
+      if (forming.time === openTime) return;
+      openTime = forming.time;
+      publish(analyzeClosedCandle(chart.candles.slice(0, -1))); // phần tử cuối là nến vừa đóng
     });
 
-    // Socket có thể treo mà không bắn 'close' => tự đóng để vòng lặp ở index.js kết nối lại
-    watchdog = setInterval(() => {
-      // Thị trường đóng => không có update là bình thường; đếm lại từ lúc mở cửa
-      if (!isGoldMarketOpen()) {
-        lastUpdateAt = Date.now();
-        return;
-      }
-      const idle = Date.now() - lastUpdateAt;
-      if (idle < STALE_TIMEOUT_MS) return;
-      console.error(`Không có update ${Math.round(idle / 60_000)} phút, kết nối lại...`);
-      finish();
-    }, WATCHDOG_TICK_MS);
-
-    lastUpdateAt = Date.now();
     chart.setMarket(SYMBOL, { timeframe: TIMEFRAME, count: HISTORY });
-  });
+    await closed;
+  } catch (err) {
+    console.error('Kết nối thất bại:', err.message);
+  } finally {
+    watchdog?.stop();
+    await client.close(); // không bao giờ reject; đã đóng thì trả về ngay
+  }
+  return gotData;
 }

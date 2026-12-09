@@ -10,9 +10,9 @@
 //   range.onAlert((html) => sendTelegram(html));
 //   text += '\n\n' + range.signalText({ side: 'BUY', entry, tps: [tp] });
 import { getCandles, watchCandles } from '../tradingview/index.js';
-import { SYMBOL, credentials, RECONNECT_DELAY_MS, STALE_TIMEOUT_MS, WATCHDOG_TICK_MS } from '../config.js';
+import { SYMBOL, credentials, RECONNECT_DELAY_MS, RECONNECT_MAX_MS, STALE_TIMEOUT_MS, WATCHDOG_TICK_MS } from '../config.js';
 import { sleep } from '../utils.js';
-import { isGoldMarketOpen } from '../market.js';
+import { staleWatchdog } from '../market.js';
 import { MIN_DAYS, buildState } from './calc.js';
 import { reportText, signalText, alertText, errorText } from './message.js';
 
@@ -77,6 +77,7 @@ export function createRangeService(opts = {}) {
   function onData(candles) {
     bars = candles;
     lastUpdate = Date.now();
+    watchdog?.touch();
     if (bars.length >= MIN_DAYS) while (waiters.length) waiters.shift()();
     if (lastUpdate - lastAlertCheck >= cfg.alertCheckMs) {
       lastAlertCheck = lastUpdate;
@@ -108,17 +109,8 @@ export function createRangeService(opts = {}) {
       if (!running) break;
       console.log(`[range] Kết nối lại TradingView sau ${Math.round(delay / 1000)}s...`);
       await sleep(delay);
-      if (!connected) delay = Math.min(delay * 2, 60_000);
+      if (!connected) delay = Math.min(delay * 2, RECONNECT_MAX_MS);
     }
-  }
-
-  // Socket có thể treo mà không báo lỗi => tự đóng để loop() kết nối lại (chỉ xét trong giờ giao dịch)
-  function checkStale() {
-    const now = Date.now();
-    if (!watcher || !isGoldMarketOpen(now) || now - lastUpdate < cfg.staleMs) return;
-    console.error(`[range] ${Math.round((now - lastUpdate) / 60_000)} phút không có giá mới, kết nối lại...`);
-    lastUpdate = now;
-    watcher.stop().catch(() => {});
   }
 
   function checkAlerts(nowMs) {
@@ -156,12 +148,17 @@ export function createRangeService(opts = {}) {
       if (running) return api;
       running = true;
       loop();
-      watchdog = setInterval(checkStale, cfg.watchdogMs);
+      // Socket có thể treo mà không báo lỗi => tự đóng để loop() kết nối lại (lúc thị trường đóng không tính)
+      watchdog = staleWatchdog(cfg.staleMs, cfg.watchdogMs, (idle) => {
+        if (!watcher) return;
+        console.error(`[range] ${Math.round(idle / 60_000)} phút không có giá mới, kết nối lại...`);
+        watcher.stop().catch(() => {});
+      });
       return api;
     },
     async stop() {
       running = false;
-      clearInterval(watchdog);
+      watchdog?.stop();
       if (watcher) await watcher.stop().catch(() => {});
     },
     /** Chờ có dữ liệu lần đầu */

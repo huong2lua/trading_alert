@@ -8,6 +8,7 @@ export const MACD_SLOW = 26;
 export const MIN_SERIES_LEN = 2; // CISD: số nến tối thiểu của 1 chuỗi. Đặt 2 để bỏ các chuỗi chỉ có 1 nến, 1 = như cũ
 export const HISTORY = 500;
 export const RECONNECT_DELAY_MS = 5000;
+export const RECONNECT_MAX_MS = 60_000; // lỗi liên tục => giãn dần thời gian thử lại tới mức này
 export const STALE_TIMEOUT_MS = 20 * 60_000; // quá lâu không có update => coi như kết nối treo, kết nối lại
 export const WATCHDOG_TICK_MS = 60_000;
 // Giờ giao dịch vàng (giờ America/New_York, tự theo DST): mở CN 18:00 → T6 17:00, nghỉ hằng ngày 17:00–18:00.

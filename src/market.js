@@ -11,3 +11,27 @@ export function goldMarketState(ms = Date.now()) {
 
 /** Thị trường vàng có đang mở không (ms: Unix ms hoặc Date) */
 export const isGoldMarketOpen = (ms = Date.now()) => goldMarketState(ms) === 'open';
+
+/**
+ * Watchdog im lặng: gọi onStale(idleMs) khi quá staleMs không có touch() trong lúc thị trường mở.
+ * Lúc đóng cửa không có giá là bình thường => đếm lại từ đầu, mở cửa lại không bị coi là treo.
+ * Trả { touch(), stop() }.
+ */
+export function staleWatchdog(staleMs, tickMs, onStale) {
+  let last = Date.now();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    if (!isGoldMarketOpen(now)) last = now;
+    else if (now - last >= staleMs) {
+      const idle = now - last;
+      last = now;
+      onStale(idle);
+    }
+  }, tickMs);
+  return {
+    touch: () => {
+      last = Date.now();
+    },
+    stop: () => clearInterval(timer),
+  };
+}

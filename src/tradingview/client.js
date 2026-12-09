@@ -84,11 +84,6 @@ export class TradingViewClient extends Emitter {
     }
   }
 
-  /** Đã gửi auth token (không có nghĩa là tài khoản hợp lệ khi dùng ẩn danh) */
-  get isAuthenticated() {
-    return this.#authenticated;
-  }
-
   /** Đã close() hoặc mất kết nối */
   get isClosed() {
     return this.#closed;
