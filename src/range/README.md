@@ -51,7 +51,7 @@ Gợi ý khi đặt TP:
 
 ## Cách tính
 
-1. Bot lấy 600 nến D1 `OANDA:XAUUSD` (khoảng 2,5 năm) bằng `getCandles`/`watchCandles` của `@mathieuc/tradingview` v4. Nến D1 OANDA mở lúc 17:00 giờ New York, tức **5h sáng giờ VN** (4h sáng vào mùa hè Mỹ). Nến D1 trên MT5 Exness chốt lúc 7h sáng nên số liệu có thể lệch một chút so với chart MT5.
+1. Bot lấy 600 nến D1 `OANDA:XAUUSD` (khoảng 2,5 năm) bằng `getCandles`/`watchCandles` trong `src/tradingview/`. Nến D1 OANDA mở lúc 17:00 giờ New York, tức **5h sáng giờ VN** (4h sáng vào mùa hè Mỹ). Nến D1 trên MT5 Exness chốt lúc 7h sáng nên số liệu có thể lệch một chút so với chart MT5.
 2. Bot dùng mô hình **HAR** để dự báo: biên độ hôm nay phụ thuộc vào biên độ hôm qua, trung bình 5 ngày, trung bình 22 ngày và thứ trong tuần (ví dụ thứ 2 thường chạy ít hơn). Mô hình tính theo % giá nên vẫn đúng khi giá vàng tăng mạnh.
 3. Các mức P25/P50/P75/P90 lấy từ sai số thực tế của mô hình trong 500 ngày gần nhất, không giả định phân phối chuẩn.
 4. ADR5/10/20 (trung bình High − Low) và ATR14 D1 được hiển thị kèm để bạn so sánh.

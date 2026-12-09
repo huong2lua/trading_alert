@@ -3,7 +3,7 @@
  * Hàm thuần, không gọi mạng, không cần thư viện.
  *
  * Nến: { time: giây UNIX, open, high, low, close } — đúng định dạng getCandles/watchCandles
- * của @mathieuc/tradingview v4. Nến D1 OANDA mở lúc 17:00 giờ New York hôm trước
+ * trong src/tradingview. Nến D1 OANDA mở lúc 17:00 giờ New York hôm trước
  * (time = lúc mở), nên ngày giao dịch của 1 nến = ngày NY của (time + 7h).
  *
  * Mô hình chính — HAR (Corsi, 2009) trên y = ln(biên độ ngày / giá đóng cửa hôm trước):
