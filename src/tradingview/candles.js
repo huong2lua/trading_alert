@@ -1,7 +1,7 @@
 import { TradingViewClient } from './client.js';
 import { TradingViewError, toTvError } from './errors.js';
 
-export const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_CHUNK = 5_000; // số nến tối đa xin server mỗi lần
 
 // query: { symbol, timeframe = 'D', count = 100, credentials, timeoutMs = 15000 } (hoặc chỉ chuỗi symbol)
@@ -27,7 +27,7 @@ function loadHistory(chart, count, deep, onDone) {
   let done = false;
   chart.on('seriesCompleted', (info) => {
     if (done) return;
-    const size = chart.candles.length;
+    const size = chart.candleCount;
     const exhausted = info.dataCompleted !== undefined || size <= previousSize;
     if (!deep || size >= count || exhausted) {
       done = true;
@@ -44,26 +44,13 @@ function noDataError(symbol, info) {
   return new TradingViewError('NO_DATA', `Không có nến nào cho ${symbol}${reason}`, { details: info?.raw });
 }
 
-/**
- * Tải `count` nến gần nhất một lần (cũ -> mới; phần tử cuối là nến đang chạy nếu thị trường mở),
- * rồi đóng kết nối. Lỗi/timeout => reject TradingViewError.
- * @example await getCandles({ symbol: 'OANDA:XAUUSD', timeframe: '15', count: 300 })
- */
-export function getCandles(query) {
-  let q;
-  try {
-    q = parseQuery(query);
-  } catch (err) {
-    return Promise.reject(err);
-  }
+// Tải một bộ nến trên kết nối có sẵn rồi xoá chart (không đóng kết nối). Lỗi/timeout => reject TradingViewError.
+function loadCandles(client, q) {
   const label = `getCandles(${q.symbol})`;
-  const client = new TradingViewClient({ credentials: q.credentials });
-
   return new Promise((resolve, reject) => {
     let settled = false;
     let chart;
     const offs = [];
-    // Luôn dọn chart + đóng kết nối trước khi trả kết quả
     const finish = (err, value) => {
       if (settled) return;
       settled = true;
@@ -72,7 +59,8 @@ export function getCandles(query) {
       try {
         chart?.delete();
       } catch {}
-      client.close().then(() => (err ? reject(err) : resolve(value)));
+      if (err) reject(err);
+      else resolve(value);
     };
     const timer = setTimeout(() => finish(new TradingViewError('TIMEOUT', `${label} quá ${q.timeoutMs} ms`)), q.timeoutMs);
     offs.push(
@@ -96,9 +84,38 @@ export function getCandles(query) {
 }
 
 /**
+ * Tải nhiều bộ nến LẦN LƯỢT trên cùng một kết nối (1 lần đăng nhập + 1 WebSocket) rồi đóng kết nối.
+ * Kết quả theo thứ tự `queries`; credentials lấy từ query đầu. Một query lỗi/timeout => reject TradingViewError.
+ * Không tải song song để không vượt số chart tối đa của tài khoản.
+ * @example const [d1, w1] = await getCandlesMany([{ symbol, timeframe: 'D', count: 3 }, { symbol, timeframe: 'W', count: 3 }])
+ */
+export async function getCandlesMany(queries) {
+  const qs = queries.map(parseQuery);
+  if (!qs.length) return [];
+  const client = new TradingViewClient({ credentials: qs[0].credentials });
+  try {
+    const out = [];
+    for (const q of qs) out.push(await loadCandles(client, q));
+    return out;
+  } finally {
+    await client.close();
+  }
+}
+
+/**
+ * Tải `count` nến gần nhất một lần (cũ -> mới; phần tử cuối là nến đang chạy nếu thị trường mở),
+ * rồi đóng kết nối. Lỗi/timeout => reject TradingViewError.
+ * @example await getCandles({ symbol: 'OANDA:XAUUSD', timeframe: '15', count: 300 })
+ */
+export async function getCandles(query) {
+  const [candles] = await getCandlesMany([query]);
+  return candles;
+}
+
+/**
  * Theo dõi nến liên tục trên một kết nối riêng. onData(candles) nhận toàn bộ `count` nến gần nhất
  * (mảng đóng băng, cũ -> mới) lần đầu khi tải xong rồi mỗi lần giá đổi.
- * Trả Promise resolve { stop(), closed, isActive, latest } khi đã có dữ liệu; reject nếu lỗi/timeout trước đó.
+ * Trả Promise resolve { stop(), closed, latest } khi đã có dữ liệu; reject nếu lỗi/timeout trước đó.
  * Lỗi sau khi đã chạy (mất kết nối...) => gọi onError(err), watcher tự dừng và `closed` resolve.
  */
 export function watchCandles(query, { onData, onError } = {}) {
@@ -151,9 +168,6 @@ export function watchCandles(query, { onData, onError } = {}) {
     const watcher = {
       stop,
       closed,
-      get isActive() {
-        return active;
-      },
       get latest() {
         return latest;
       },
@@ -167,8 +181,10 @@ export function watchCandles(query, { onData, onError } = {}) {
       client.on('close', () => fail(new TradingViewError('DISCONNECTED', `Mất kết nối khi ${label}`))),
     );
 
+    // Nến trong chart đã đóng băng sẵn => chỉ cần cắt + đóng băng mảng, không copy từng nến
     const publish = () => {
-      latest = Object.freeze(chart.candles.slice(-q.count).map((c) => Object.freeze({ ...c })));
+      const all = chart.candles;
+      latest = Object.freeze(all.length > q.count ? all.slice(-q.count) : all);
       try {
         onData(latest);
       } catch (err) {
@@ -183,7 +199,7 @@ export function watchCandles(query, { onData, onError } = {}) {
         if (started && active && changes.includes('$prices')) publish();
       });
       loadHistory(chart, q.count, false, (info) => {
-        if (!chart.candles.length) return fail(noDataError(q.symbol, info));
+        if (!chart.candleCount) return fail(noDataError(q.symbol, info));
         started = true;
         clearTimeout(timer);
         publish();

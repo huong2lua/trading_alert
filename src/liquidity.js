@@ -1,4 +1,4 @@
-import { getCandles } from './tradingview/index.js';
+import { getCandlesMany } from './tradingview/index.js';
 import { SYMBOL, credentials, NY_SESSION_START, NY_SESSION_END } from './config.js';
 import { round } from './utils.js';
 import { NY_TZ, pad2, zonedParts } from './time.js';
@@ -18,8 +18,8 @@ const hl = (list) =>
 
 // High/Low nến D1 hôm qua, phiên NY (08:00–17:00 giờ NY) nằm trong nến D1 đó, và nến W1 tuần trước
 export async function getLiquidityLevels() {
-  const q = (timeframe, count) => getCandles({ symbol: SYMBOL, timeframe, count, credentials });
-  const [days, weeks, hours] = await Promise.all([q('D', 3), q('W', 3), q('60', 120)]);
+  const q = (timeframe, count) => ({ symbol: SYMBOL, timeframe, count, credentials });
+  const [days, weeks, hours] = await getCandlesMany([q('D', 3), q('W', 3), q('60', 120)]); // 1 kết nối cho cả 3
   if (days.length < 2 || weeks.length < 2) throw new Error('Thiếu dữ liệu nến D/W');
 
   const prevDay = days.at(-2);

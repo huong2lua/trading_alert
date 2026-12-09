@@ -11,8 +11,8 @@
  * - auth.js     cookie sessionid/sessionid_sign -> auth_token
  * - client.js   TradingViewClient: một kết nối WebSocket
  * - chart.js    ChartSession: một mã + khung thời gian, giữ danh sách nến
- * - candles.js  getCandles (tải một lần), watchCandles (theo dõi liên tục)
+ * - candles.js  getCandles / getCandlesMany (tải một lần), watchCandles (theo dõi liên tục)
  */
 export { TradingViewClient } from './client.js';
-export { getCandles, watchCandles, DEFAULT_TIMEOUT_MS } from './candles.js';
+export { getCandles, getCandlesMany, watchCandles } from './candles.js';
 export { TradingViewError } from './errors.js';

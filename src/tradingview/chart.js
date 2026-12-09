@@ -13,11 +13,8 @@ import { createSessionId } from './protocol.js';
 export class ChartSession extends Emitter {
   id = createSessionId('cs');
   client;
-  #candles = new Map(); // time -> nến
-  #symbolInfo;
-  #seriesCount = 0;
-  #seriesCreated = false;
-  #turnaround = 0;
+  #bars = []; // nến đã đóng băng (Object.freeze), cũ -> mới
+  #marketSet = false;
   #deleted = false;
 
   constructor(client) {
@@ -30,30 +27,28 @@ export class ChartSession extends Emitter {
     client.send('chart_create_session', [this.id]);
   }
 
-  /** Nến đã tải { time (Unix giây), open, high, low, close, volume }, cũ -> mới; phần tử cuối là nến đang chạy */
+  /** Bản sao danh sách nến { time (Unix giây), open, high, low, close, volume }, cũ -> mới; phần tử cuối là nến đang chạy */
   get candles() {
-    return [...this.#candles.values()].sort((a, b) => a.time - b.time);
+    return this.#bars.slice();
   }
 
-  get symbolInfo() {
-    return this.#symbolInfo;
+  /** Nến mới nhất (nến đang chạy nếu thị trường mở), chưa có thì undefined. Không copy cả mảng */
+  get lastCandle() {
+    return this.#bars.at(-1);
   }
 
-  /** Tải mã, vd setMarket('OANDA:XAUUSD', { timeframe: '15', count: 300 }) (timeframe: '1', '15', '60', 'D', 'W'...) */
+  get candleCount() {
+    return this.#bars.length;
+  }
+
+  /** Tải mã, gọi 1 lần cho mỗi chart, vd setMarket('OANDA:XAUUSD', { timeframe: '15', count: 300 }) (timeframe: '1', '15', '60', 'D', 'W'...) */
   setMarket(symbol, { timeframe = 'D', count = 100 } = {}) {
     this.#assertAlive();
     if (!symbol) throw new TradingViewError('INVALID_ARGUMENT', 'Thiếu symbol');
-    this.#candles.clear();
-    this.#symbolInfo = undefined;
-    this.#seriesCount += 1;
-    const series = `ser_${this.#seriesCount}`;
-    this.client.send('resolve_symbol', [this.id, series, `=${JSON.stringify({ symbol, adjustment: 'splits' })}`]);
-    this.#turnaround += 1;
-    // modify_series chỉ nhận range rỗng (giữ số nến cũ)
-    this.client.send(this.#seriesCreated ? 'modify_series' : 'create_series', [
-      this.id, '$prices', `s${this.#turnaround}`, series, timeframe, this.#seriesCreated ? '' : count,
-    ]);
-    this.#seriesCreated = true;
+    if (this.#marketSet) throw new TradingViewError('INVALID_STATE', 'setMarket chỉ gọi 1 lần cho mỗi chart');
+    this.#marketSet = true;
+    this.client.send('resolve_symbol', [this.id, 'ser_1', `=${JSON.stringify({ symbol, adjustment: 'splits' })}`]);
+    this.client.send('create_series', [this.id, '$prices', 's1', 'ser_1', timeframe, count]);
   }
 
   /** Xin thêm `count` nến cũ hơn */
@@ -89,8 +84,7 @@ export class ChartSession extends Emitter {
     const [, target] = packet.p;
     switch (packet.m) {
       case 'symbol_resolved':
-        this.#symbolInfo = { series_id: target, ...packet.p[2] };
-        this.emit('symbolLoaded', this.#symbolInfo);
+        this.emit('symbolLoaded', { series_id: target, ...packet.p[2] });
         return;
       case 'timescale_update':
       case 'du': {
@@ -117,11 +111,24 @@ export class ChartSession extends Emitter {
     }
   }
 
-  // Mỗi nến server gửi: { i: chỉ số, v: [time, open, high, low, close, volume] }; nến cùng time thì ghi đè (nến đang chạy)
+  // Mỗi nến server gửi: { i: chỉ số, v: [time, open, high, low, close, volume] }; cùng time thì bản sau ghi đè.
+  // Thường chỉ thêm nến mới hoặc thay nến cuối (nến đang chạy). Có nến cũ hơn (fetchMore, server gửi lại cả chuỗi)
+  // thì sắp xếp lại 1 lần cho cả gói.
   #updateCandles(prices) {
-    for (const bar of prices.s ?? []) {
-      const [time, open, high, low, close, volume] = bar.v;
-      this.#candles.set(time, { time, open, high, low, close, volume: volume ?? 0 });
+    const bars = this.#bars;
+    let unsorted = false;
+    for (const { v } of prices.s ?? []) {
+      const [time, open, high, low, close, volume] = v;
+      const bar = Object.freeze({ time, open, high, low, close, volume: volume ?? 0 });
+      const last = bars.at(-1);
+      if (!last || time > last.time) bars.push(bar);
+      else if (time === last.time) bars[bars.length - 1] = bar;
+      else {
+        bars.push(bar);
+        unsorted = true;
+      }
     }
+    // Map giữ bản ghi sau cùng của mỗi time
+    if (unsorted) this.#bars = [...new Map(bars.map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time);
   }
 }
