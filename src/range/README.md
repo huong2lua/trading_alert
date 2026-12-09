@@ -70,7 +70,7 @@ Khi chạy `--print`, hãy đối chiếu dòng "Phiên trước" (ngày, biên 
 
 Báo cáo sáng và cảnh báo chạy sẵn trong bot chính (`npm start`). Nếu server còn process `range-bot` cũ thì xoá đi để không gửi 2 lần: `pm2 delete range-bot && pm2 save`.
 
-Bot tự kết nối lại khi mất kết nối TradingView, hoặc khi quá 20 phút (`STALE_TIMEOUT_MS`) không có giá mới trong giờ giao dịch. Báo cáo sáng không bị gửi lặp khi khởi động lại (ngày đã gửi được lưu ở `data/range-state.json`). Nếu bot khởi động lại muộn (trước 13:00 giờ VN với giờ hẹn 07:00) thì vẫn gửi bù báo cáo hôm đó. Cảnh báo đã gửi cũng không bị gửi lại.
+Bot tự kết nối lại khi mất kết nối TradingView, hoặc khi quá 20 phút (`STALE_TIMEOUT_MS`) không có giá mới trong giờ giao dịch. Lúc thị trường đóng cửa (nghỉ 17–18h New York, cuối tuần) không có giá là bình thường nên bot không kết nối lại. Kết nối hỏng liên tục thì thời gian chờ tăng gấp đôi mỗi lần, tối đa 60 giây (`RECONNECT_MAX_MS`). Báo cáo sáng không bị gửi lặp khi khởi động lại (ngày đã gửi được lưu ở `data/range-state.json`, đọc 1 lần lúc khởi động). Nếu bot khởi động lại muộn (trước 13:00 giờ VN với giờ hẹn 07:00) thì vẫn gửi bù báo cáo hôm đó. Cảnh báo đã gửi cũng không bị gửi lại.
 
 ## Cấu hình (.env, đều không bắt buộc)
 
@@ -86,13 +86,13 @@ Bot dùng `TELEGRAM_BOT_TOKEN` có sẵn.
 
 | File | Nội dung |
 | --- | --- |
-| `calc.js` | Tính toán thuần (mô hình, ADR, ATR, giờ NY/VN), không gọi mạng |
+| `calc.js` | Tính toán thuần (mô hình, ADR, ATR, ngày phiên theo giờ NY), không gọi mạng |
 | `message.js` | Nội dung tin nhắn Telegram (HTML) |
 | `index.js` | Lấy nến D1 từ TradingView: `rangeReport()`, `getRangeState()`, `createRangeService()` |
 | `scheduler.js` | `startRange()` (báo cáo sáng + cảnh báo, gọi từ `src/index.js`) và `rangeNow()` cho lệnh `/range` |
 | `run.js` | Dòng lệnh: `--print`, `--now`, `--check` |
 
-Module dùng lại từ project: `config.js` (`SYMBOL`, `credentials`, `TELEGRAM_CHAT_ID`, `RECONNECT_DELAY_MS`, `STALE_TIMEOUT_MS`, `WATCHDOG_TICK_MS`), `utils.js` (`sleep`), `indicators/atr.js` (`calcATR`), `calendar/format.js` (`esc`) và `outputs/telegram.js` (`sendTelegram`).
+Module dùng lại từ project: `config.js` (`SYMBOL`, `credentials`, `TELEGRAM_CHAT_ID`, `RECONNECT_DELAY_MS`, `RECONNECT_MAX_MS`, `STALE_TIMEOUT_MS`, `WATCHDOG_TICK_MS`), `utils.js` (`sleep`), `time.js` (`zonedParts`, `dateKey`, `pad2`, `NY_TZ`, `VN_TZ`), `market.js` (`staleWatchdog`), `tradingview/index.js` (`getCandles`, `watchCandles`), `indicators/atr.js` (`calcATR`), `calendar/format.js` (`esc`) và `outputs/telegram.js` (`sendTelegram`).
 
 ## Dòng biên độ trong tín hiệu MACD 4C (chưa gắn)
 
