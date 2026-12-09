@@ -17,22 +17,29 @@ import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 //   BUY 4152.35 SL 4146.15 R25 @B | BTC SL 94500 @B | ALL CLOSE @B
 const NUM = '(\\d+(?:\\.\\d+)?)';
 
-const pick = (text, key) => {
-  const m = text.match(new RegExp(`\\b${key} ?${NUM}\\b`));
+// Regex dựng sẵn 1 lần (không cờ g nên dùng lại an toàn)
+const keyNum = (key) => new RegExp(`\\b${key} ?${NUM}\\b`); // "SL 4146.15", "R25", "EXP60"
+const SL_RE = keyNum('SL');
+const TP_RE = keyNum('TP');
+const R_RE = keyNum('R');
+const EXP_RE = keyNum('EXP');
+const LEVEL_RE = new RegExp(`^(SL|TP) ${NUM}$`);
+const entryRe = (side) => new RegExp(`^${side} ${NUM}(?: ?- ?${NUM})?(?= |$)`); // "BUY 4152.35" hoặc "BUY 4147.47-4146.15"
+const ENTRY_RE = { BUY: entryRe('BUY'), SELL: entryRe('SELL') };
+const KEYWORD = /^(BUY|SELL|SL|TP|BE|CANCEL|CLOSE)\b/;
+
+const pick = (text, re) => {
+  const m = text.match(re);
   return m ? Number(m[1]) : null;
 };
 
-const KEYWORD = /^(BUY|SELL|SL|TP|BE|CANCEL|CLOSE)\b/;
-
-export const ALL_SYMBOL = 'ALL';
+const ALL_SYMBOL = 'ALL';
 const ALL_KINDS = ['CLOSE', 'CANCEL', 'BE'];
 
-// Tên đầy đủ hoặc alias -> key trong BRIDGE_SYMBOLS, không có => null
-export function resolveSymbol(token) {
-  const t = String(token ?? '').toUpperCase();
-  if (BRIDGE_SYMBOLS[t]) return t;
-  return Object.keys(BRIDGE_SYMBOLS).find((k) => BRIDGE_SYMBOLS[k].aliases.includes(t)) ?? null;
-}
+// Tên đầy đủ hoặc alias -> key trong BRIDGE_SYMBOLS (tên thật ưu tiên hơn alias trùng)
+const SYMBOL_BY_NAME = new Map(Object.keys(BRIDGE_SYMBOLS).map((k) => [k, k]));
+for (const [k, { aliases }] of Object.entries(BRIDGE_SYMBOLS))
+  for (const a of aliases) if (!SYMBOL_BY_NAME.has(a)) SYMBOL_BY_NAME.set(a, k);
 
 // Tiền tố ngắn để ghi trên nút copy (alias đầu tiên), vàng thì không cần
 const symPrefix = (sym) => (sym === BRIDGE_DEFAULT_SYMBOL ? '' : `${BRIDGE_SYMBOLS[sym].aliases[0] ?? sym} `);
@@ -57,7 +64,6 @@ export function parseCommand(raw) {
 }
 
 function parseTargetless(text) {
-
   let sym = BRIDGE_DEFAULT_SYMBOL;
   if (!KEYWORD.test(text)) {
     const [first, ...rest] = text.split(' ');
@@ -69,7 +75,7 @@ function parseTargetless(text) {
       if (!ALL_KINDS.includes(cmd.kind)) return { error: 'ALL chỉ dùng với CLOSE [BUY|SELL], CANCEL, BE' };
       return { ...cmd, sym: ALL_SYMBOL };
     }
-    sym = resolveSymbol(first);
+    sym = SYMBOL_BY_NAME.get(first);
     if (!sym) return { error: `Không hỗ trợ cặp ${first} (có: ${Object.keys(BRIDGE_SYMBOLS).join(', ')})` };
     text = restText;
   }
@@ -79,14 +85,13 @@ function parseTargetless(text) {
 }
 
 function parseBody(text) {
-
   if (text === 'BE') return { kind: 'BE' };
   if (text === 'CANCEL') return { kind: 'CANCEL' };
 
   const close = text.match(/^CLOSE(?: (BUY|SELL))?$/);
   if (close) return { kind: 'CLOSE', side: close[1] ?? null };
 
-  const level = text.match(new RegExp(`^(SL|TP) ${NUM}$`));
+  const level = text.match(LEVEL_RE);
   if (level) return { kind: level[1], price: Number(level[2]) };
 
   const side = text.match(/^(BUY|SELL)\b/)?.[1];
@@ -94,19 +99,19 @@ function parseBody(text) {
 }
 
 function parseOrder(side, text) {
-  const entryMatch = text.match(new RegExp(`^${side} ${NUM}(?: ?- ?${NUM})?(?= |$)`));
+  const entryMatch = text.match(ENTRY_RE[side]);
   if (!entryMatch) return { error: `Thiếu entry (vd: ${side} 4152.35 hoặc ${side} 4147.47-4146.15)` };
 
   const entries = [entryMatch[1], entryMatch[2]].filter(Boolean).map(Number);
-  const sl = pick(text, 'SL');
-  const tp = pick(text, 'TP');
-  const risk = pick(text, 'R');
+  const sl = pick(text, SL_RE);
+  const tp = pick(text, TP_RE);
+  const risk = pick(text, R_RE);
 
   if (sl === null) return { error: 'Thiếu SL' };
   if (risk === null) return { error: 'Thiếu R (vd: R25 = rủi ro 25$)' };
   if (!(risk > 0)) return { error: 'R phải > 0' };
 
-  const exp = pick(text, 'EXP');
+  const exp = pick(text, EXP_RE);
   if (exp === null && /\bEXP\b/.test(text)) return { error: 'EXP phải là số phút (vd: EXP60, EXP0 = GTC)' };
   if (exp !== null && !validExp(exp)) return { error: `EXP phải là số phút nguyên từ 0 đến ${EXP_MAX}` };
 

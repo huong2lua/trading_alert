@@ -14,10 +14,17 @@ const MAX_BUFFER = 1024 * 1024;
 
 const clients = new Set();
 
-function sendLine(socket, payload) {
+function sendLine(socket, line) {
   if (socket.destroyed || !socket.writable) return false;
-  const line = typeof payload === 'string' ? payload : JSON.stringify(payload);
   return socket.write(`${line}\n`);
+}
+
+// Từ chối EA: end() gửi hết AUTH_FAILED rồi mới đóng (destroy() ngay có thể làm EA không nhận được);
+// EA không tự đóng thì 2 s sau huỷ hẳn
+function reject(socket) {
+  if (socket.destroyed || !socket.writable) return;
+  socket.end('AUTH_FAILED\n');
+  setTimeout(() => socket.destroy(), 2_000).unref();
 }
 
 function handleLine(client, line) {
@@ -29,11 +36,7 @@ function handleLine(client, line) {
     hello = JSON.parse(line);
   } catch {}
 
-  if (hello?.type !== 'HELLO' || hello.token !== SOCKET_TOKEN) {
-    sendLine(client.socket, 'AUTH_FAILED');
-    client.socket.destroy();
-    return;
-  }
+  if (hello?.type !== 'HELLO' || hello.token !== SOCKET_TOKEN) return reject(client.socket);
 
   client.authenticated = true;
   client.login = String(hello.login ?? '?');
@@ -50,11 +53,7 @@ function onConnection(socket) {
   socket.setNoDelay(true);
 
   const client = { socket, authenticated: false, buffer: '', login: null, server: null, id: '', lastSeenAt: Date.now() };
-  client.authTimer = setTimeout(() => {
-    if (client.authenticated) return;
-    sendLine(socket, 'AUTH_FAILED');
-    socket.destroy();
-  }, AUTH_TIMEOUT_MS);
+  client.authTimer = setTimeout(() => !client.authenticated && reject(socket), AUTH_TIMEOUT_MS);
   clients.add(client);
 
   socket.on('data', (chunk) => {
@@ -103,11 +102,11 @@ const matches = (c, target) => !target || c.id === target || c.login === target;
 
 // Gửi các dòng lệnh tới mọi EA đã xác thực (hoặc chỉ EA khớp target). Trả về số EA nhận được.
 export function broadcast(lines, target = null) {
+  const payload = lines.map((l) => `${typeof l === 'string' ? l : JSON.stringify(l)}\n`).join(''); // stringify 1 lần cho mọi EA
   let delivered = 0;
   for (const c of clients) {
     if (!c.authenticated || c.socket.destroyed || !c.socket.writable || !matches(c, target)) continue;
-    // write() trả false chỉ là đầy buffer, dữ liệu vẫn được xếp hàng gửi
-    for (const line of lines) sendLine(c.socket, line);
+    c.socket.write(payload); // trả false chỉ là đầy buffer, dữ liệu vẫn được xếp hàng gửi
     delivered++;
   }
   return delivered;
