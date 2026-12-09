@@ -6,6 +6,7 @@ import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/comma
 import { broadcast, listClients, log } from './bridge/tcp.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR, getExpMin, setExpMin } from './settings.js';
+import { rangeNow } from './range/scheduler.js';
 
 const handler = (build) => async (ctx) => {
   try {
@@ -29,6 +30,11 @@ bot.command('liq', async (ctx) => {
   }
 });
 
+// Biên độ ngày dự kiến của vàng (P25–P90, mốc Đỉnh/Đáy)
+bot.command('range', async (ctx) => {
+  await ctx.reply(await rangeNow(), { parse_mode: 'HTML' }).catch((err) => console.error('Lệnh /range lỗi:', err.message));
+});
+
 // ===== Bridge MT5: chỉ chủ bot, chỉ chat riêng =====
 const isOwner = (ctx) => ctx.chat?.type === 'private' && TELEGRAM_OWNER_ID && ctx.from?.id === TELEGRAM_OWNER_ID;
 
@@ -41,7 +47,7 @@ const HELP = [
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
   `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
   'Gửi riêng 1 MT5: thêm <code>@id</code> cuối lệnh, vd <code>BUY 4146 SL 4140 R25 @B</code> (id = EA_ID hoặc số tài khoản, không ghi = mọi EA)',
-  '/ea: xem EA đang kết nối · /exp: xem/đổi thời hạn LIMIT mặc định',
+  '/ea: xem EA đang kết nối · /exp: xem/đổi expired lệnh',
 ].join('\n');
 
 bot.command('ea', async (ctx) => {
@@ -126,11 +132,12 @@ export function startBot() {
   // hiện menu lệnh trong Telegram
   bot.api
     .setMyCommands([
-      { command: 'today', description: 'Tin USD high impact hôm nay' },
-      { command: 'week', description: 'Tin USD high impact cả tuần' },
-      { command: 'liq', description: 'Các mốc thanh khoản' },
+      { command: 'today', description: 'Tin USD đỏ hôm nay' },
+      { command: 'week', description: 'Tin USD đỏ cả tuần' },
+      { command: 'liq', description: 'Level thanh khoản' },
+      { command: 'range', description: 'Biên độ ngày dự kiến của vàng' },
       { command: 'tpr', description: 'Xem/đổi RR' },
-      { command: 'exp', description: 'Xem/đổi hết hạn limit (phút)' },
+      { command: 'exp', description: 'Xem/đổi expired limit (phút)' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
     ])
     .catch((err) => console.error('setMyCommands lỗi:', err.message));

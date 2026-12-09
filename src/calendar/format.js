@@ -8,7 +8,10 @@ export const vnHour = (d) =>
   Number(
     new Intl.DateTimeFormat('en-GB', { timeZone: CAL_TZ, hour: '2-digit', hourCycle: 'h23' }).format(d),
   );
-const hhmm = (d) =>
+const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+export const vnWeekday = (d) =>
+  WEEKDAY[new Intl.DateTimeFormat('en-US', { timeZone: CAL_TZ, weekday: 'short' }).format(d)]; // 0 = CN … 6 = T7
+export const hhmm = (d) =>
   d.toLocaleTimeString('en-GB', { timeZone: CAL_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const ddmm = (d) => d.toLocaleDateString('en-GB', { timeZone: CAL_TZ, day: '2-digit', month: '2-digit' });
 const weekday = (d) => d.toLocaleDateString('vi-VN', { timeZone: CAL_TZ, weekday: 'long' });

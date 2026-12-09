@@ -5,17 +5,22 @@ export const TIMEFRAME = process.env.TIMEFRAME || '15';
 export const ATR_LEN = 14;
 export const MACD_FAST = 12;
 export const MACD_SLOW = 26;
+export const MIN_SERIES_LEN = 2; // CISD: số nến tối thiểu của 1 chuỗi. Đặt 2 để bỏ các chuỗi chỉ có 1 nến, 1 = như cũ
 export const HISTORY = 500;
 export const RECONNECT_DELAY_MS = 5000;
 export const STALE_TIMEOUT_MS = 20 * 60_000; // quá lâu không có update => coi như kết nối treo, kết nối lại
 export const WATCHDOG_TICK_MS = 60_000;
-export const SEND_ONLY_ON_CHANGE = false; // true => bỏ hẳn tin khi không đổi trạng thái
+// Giờ giao dịch vàng (giờ America/New_York, tự theo DST): mở CN 18:00 → T6 17:00, nghỉ hằng ngày 17:00–18:00.
+// Lúc đóng cửa watchdog không tính im lặng => không kết nối lại vô ích.
+export const MARKET_CLOSE_HOUR_NY = 17;
+export const MARKET_OPEN_HOUR_NY = 18;
+export const SEND_ONLY_ON_CHANGE = false; // true => bỏ hẳn tin khi không đổi trạng thái và không có CISD
 // Thế nào là "đổi trạng thái": 'color' = đổi 1 trong 4 màu MACD, 'signal' = đổi BUY <-> SELL
 export const CHANGE_MODE = 'color';
 export const SILENT_WHEN_UNCHANGED = true; // tin không đổi trạng thái gửi không chuông
 export const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 export const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
-export const FORWARD_CHAT_ID = process.env.FORWARD_CHAT_ID || null; // kênh B nhận bản forward tin đổi màu MACD, trống => tắt
+export const FORWARD_CHAT_ID = process.env.FORWARD_CHAT_ID || null; // kênh B nhận bản forward tin đổi màu MACD hoặc có CISD, trống => tắt
 
 export const credentials = process.env.TV_SESSION && process.env.TV_SIGNATURE ? { session: process.env.TV_SESSION, signature: process.env.TV_SIGNATURE } : undefined;
 
