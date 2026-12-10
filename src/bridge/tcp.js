@@ -112,6 +112,13 @@ export function broadcast(lines, target = null) {
   return delivered;
 }
 
+// Số EA đã xác thực khớp target (không có target = mọi EA), để báo trước khi hẹn /cisd
+export function countClients(target = null) {
+  let n = 0;
+  for (const c of clients) if (c.authenticated && matches(c, target)) n++;
+  return n;
+}
+
 export function listClients() {
   return [...clients].filter((c) => c.authenticated).map((c) => `${c.id ? `[${c.id}] ` : ''}${c.login}@${c.server}`);
 }

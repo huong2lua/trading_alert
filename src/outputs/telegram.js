@@ -3,7 +3,7 @@ import { autoRetry } from '@grammyjs/auto-retry';
 import { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID } from '../config.js';
 import { getTpR } from '../settings.js';
 import { VN_TZ, pad2, zonedParts } from '../time.js';
-import { OPTIONS, SIDES, orderPlans, orderText } from '../orders.js';
+import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from '../orders.js';
 import { LEVEL_KEYS } from '../indicators/atr.js';
 import { touchedLevels } from '../indicators/levels.js';
 
@@ -74,7 +74,6 @@ function timeTags() {
 }
 
 // ===== Bàn phím: hàng nhãn và 6 nút copy (lệnh dựng ở src/orders.js) =====
-const OPT_NAME = { C: 'Close', G: 'Good', D: 'Deep' };
 // 6 mức close ∓ m·ATR (indicators/atr.js) cho 1 chiều, đúng dạng dòng thông số cuối tin cũ: "buy: … - … - …"
 const levelLine = (r, name, prefix) => `${name}: ${LEVEL_KEYS.map((k) => r[prefix + k]).join(' - ')}`;
 // Nút nhãn cột: bấm copy thông tin nến vừa đóng
@@ -135,7 +134,7 @@ export function buildKeyboard(r) {
   const plans = orderPlans(r, getTpR());
   return {
     inline_keyboard: [
-      OPTIONS.map((o) => ({ text: OPT_NAME[o], copy_text: { text: LABEL_COPY[o](r) } })),
+      OPTIONS.map((o) => ({ text: OPTION_NAME[o], copy_text: { text: LABEL_COPY[o](r) } })),
       ...SIDES.map((side) =>
         OPTIONS.map((o) => ({
           text: `${SIDE_ICON[side]} ${Math.round(plans[side][o].entries[0])}`, // chữ trên nút: số nguyên; copy giữ giá đầy đủ

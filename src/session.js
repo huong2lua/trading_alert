@@ -16,6 +16,7 @@ import {
 import { analyzeClosedCandle } from './analyze.js';
 import { staleWatchdog } from './market.js';
 import { formatMessage0, sendTelegram, forwardTelegram, buildKeyboard } from './outputs/telegram.js';
+import { onClosedCandle } from './autotrade.js';
 
 // Gửi tin cho nến vừa đóng; đổi trạng thái, có CISD hoặc có RSI quạt mở thì forward sang kênh B
 function publish(result) {
@@ -77,7 +78,9 @@ export async function runSession() {
       // Nến mới mở => nến trước đó vừa đóng
       if (forming.time === openTime) return;
       openTime = forming.time;
-      publish(analyzeClosedCandle(chart.candles.slice(0, -1))); // phần tử cuối là nến vừa đóng
+      const result = analyzeClosedCandle(chart.candles.slice(0, -1)); // phần tử cuối là nến vừa đóng
+      onClosedCandle(result); // hẹn /cisd: gửi lệnh EA trước khi gửi tin để tới EA sớm nhất
+      publish(result);
     });
 
     chart.setMarket(SYMBOL, { timeframe: TIMEFRAME, count: HISTORY });

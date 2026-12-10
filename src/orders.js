@@ -3,6 +3,7 @@ import { round } from './utils.js';
 
 // 3 kiểu vào lệnh trên nút copy dưới tin M15: C = Close, G = Good, D = Deep
 export const OPTIONS = ['C', 'G', 'D'];
+export const OPTION_NAME = { C: 'Close', G: 'Good', D: 'Deep' };
 export const SIDES = ['BUY', 'SELL'];
 
 /**
@@ -34,5 +35,6 @@ export function orderPlans(r, tpR) {
   };
 }
 
-// Chuỗi copy đúng cú pháp lệnh bot (xem parseCommand trong src/bridge/command.js)
-export const orderText = (p) => `${p.side} ${p.entries.join('-')} SL ${p.sl} TP ${p.tp} R${DEFAULT_RISK_USD}`;
+// Chuỗi copy đúng cú pháp lệnh bot (xem parseCommand trong src/bridge/command.js).
+// risk: R ghi trong lệnh (nút copy dùng mặc định, hẹn /cisd có thể ghi R riêng)
+export const orderText = (p, risk = DEFAULT_RISK_USD) => `${p.side} ${p.entries.join('-')} SL ${p.sl} TP ${p.tp} R${risk}`;

@@ -9,7 +9,7 @@ const vnFormat = (locale, options) => {
 };
 export const vnDateKey = vnFormat('en-CA', {}); // 2026-11-25
 export const hhmm = vnFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); // 07:30
-const ddmm = vnFormat('en-GB', { day: '2-digit', month: '2-digit' }); // 25/11
+export const ddmm = vnFormat('en-GB', { day: '2-digit', month: '2-digit' }); // 25/11
 const weekday = vnFormat('vi-VN', { weekday: 'long' }); // Thứ Tư
 
 // ===== Thành phần chung =====

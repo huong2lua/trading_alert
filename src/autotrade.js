@@ -1,0 +1,362 @@
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import {
+  TIMEFRAME,
+  TELEGRAM_OWNER_ID,
+  TRADE_MAX_AGE_SEC,
+  DEFAULT_RISK_USD,
+  ARM_DEFAULT_HOURS,
+  ARM_MAX_HOURS,
+  ARM_MAX_LAG_SEC,
+} from './config.js';
+import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from './orders.js';
+import { getTpR, getExpMin, validExp, normExp, EXP_MAX } from './settings.js';
+import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
+import { broadcast, countClients, log } from './bridge/tcp.js';
+import { sendTelegram } from './outputs/telegram.js';
+import { esc, hhmm, ddmm } from './calendar/format.js';
+import { round } from './utils.js';
+
+// =====================
+// Hẹn tự vào lệnh khi nến vừa đóng tạo CISD (lệnh /cisd, chỉ chủ bot, chat riêng).
+// Mỗi chiều 1 hẹn: BUY chờ CISD tăng, SELL chờ CISD giảm. Bắn 1 lần rồi tự hủy; chưa có tín hiệu thì hết hạn sau
+// ARM_DEFAULT_HOURS giờ (ghi đè được, vd 4h). Có mức giá thì chỉ vào lệnh sau khi giá đã chạm mức đó kể từ lúc hẹn.
+// Lệnh gửi EA dựng y như nút copy dưới tin M15 (orderPlans/orderText) rồi qua parseCommand như lệnh gõ tay.
+// Lưu data/autotrade.json để khởi động lại không mất hẹn.
+// =====================
+const FILE = 'data/autotrade.json';
+const HOUR_MS = 3_600_000;
+const TF_SEC = /^\d+$/.test(TIMEFRAME) ? Number(TIMEFRAME) * 60 : null; // chỉ khung phút; D, W... => không hẹn được
+const TF_LABEL = `M${TIMEFRAME}`;
+const CISD_NAME = { BUY: 'CISD TĂNG', SELL: 'CISD GIẢM' };
+const LEVEL_OP = { BUY: '≤', SELL: '≥' }; // BUY: giá phải xuống chạm mức, SELL: lên chạm mức
+const NUM_RE = /^\d+(?:\.\d+)?$/;
+const OPT_WORD = { CLOSE: 'C', GOOD: 'G', DEEP: 'D' };
+
+// arm = { side, opts, risk, exp, target, level, reached, until }
+// exp null = LIMIT hết hạn theo /exp lúc gửi; target null = mọi EA; level null => reached luôn true
+const arms = { BUY: null, SELL: null };
+const timers = { BUY: null, SELL: null };
+let lastClose = null; // giá đóng nến gần nhất, để nhắc khi mức hẹn đã bị vượt sẵn (gõ nhầm)
+
+const info = (...args) => console.log('[CISD]', ...args); // hẹn/bắn/hết hạn hiếm => luôn in
+const fmtTime = (ms) => `${hhmm(new Date(ms))} ${ddmm(new Date(ms))}`;
+const expText = (v) => (v > 0 ? `${v}p` : 'GTC');
+
+// "CISD TĂNG M15 ➜ BUY Good + Deep"
+const armTitle = (a) => `${CISD_NAME[a.side]} ${TF_LABEL} ➜ ${a.side} ${a.opts.map((o) => OPTION_NAME[o]).join(' + ')}`;
+
+// Tin riêng cho chủ bot, xếp hàng gửi lần lượt để đúng thứ tự (sendTelegram không throw => chuỗi không bao giờ đứt).
+// Không có TELEGRAM_OWNER_ID thì bỏ
+let outbox = Promise.resolve();
+const notify = (text, { replyMarkup, silent = false } = {}) => {
+  if (!TELEGRAM_OWNER_ID) return;
+  outbox = outbox.then(() => sendTelegram(text, { chatId: TELEGRAM_OWNER_ID, replyMarkup, silent }));
+};
+
+function save() {
+  try {
+    mkdirSync(dirname(FILE), { recursive: true });
+    writeFileSync(FILE, JSON.stringify(arms, null, 2));
+  } catch (err) {
+    console.error('[CISD] Không ghi được', FILE, err.message);
+  }
+}
+
+// Hẹn tới hạn => tự hủy và báo, đúng giờ kể cả lúc thị trường đóng (không chờ nến)
+function schedule(side) {
+  clearTimeout(timers[side]);
+  const arm = arms[side];
+  timers[side] = arm ? setTimeout(() => expire(side, arm), Math.max(0, arm.until - Date.now())).unref() : null;
+}
+
+function setArm(side, arm) {
+  arms[side] = arm;
+  save();
+  schedule(side);
+}
+
+function expire(side, arm) {
+  if (arms[side] !== arm) return; // đã bắn, hủy hoặc bị thay
+  setArm(side, null);
+  info(`Hết hạn hẹn ${armTitle(arm)}`);
+  notify(`⌛ Hết hạn hẹn ${armTitle(arm)} (chưa có tín hiệu)`);
+}
+
+/**
+ * Phần sau "/cisd": "buy g d R20 EXP60 4h 4120 @B" (không phân biệt hoa/thường, thứ tự tùy ý sau chiều).
+ * Trả { side, opts, risk, exp, target, level, hours } hoặc { error }. Hàm thuần.
+ */
+export function parseArm(raw) {
+  const toks = String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/(\d),(\d)/g, '$1.$2') // 4120,5 -> 4120.5
+    .split(/\s+/)
+    .filter(Boolean);
+  const side = toks.shift();
+  if (!SIDES.includes(side)) return { error: 'Thiếu chiều BUY hoặc SELL (vd: /cisd buy g)' };
+
+  const opts = new Set();
+  const vals = {}; // risk, exp, hours, level, target: mỗi thứ ghi 1 lần
+  for (let i = 0; i < toks.length; i++) {
+    let t = toks[i];
+    if ((t === 'R' || t === 'EXP') && NUM_RE.test(toks[i + 1] ?? '')) t += toks[++i]; // "R 20" => "R20"
+    let m;
+    let key;
+    let val;
+    if (OPT_WORD[t]) opts.add(OPT_WORD[t]);
+    else if (/^[CGD]+$/.test(t)) for (const o of t) opts.add(o); // G, GD, CGD
+    else if ((m = t.match(/^R(\d+(?:\.\d+)?)$/))) [key, val] = ['risk', Number(m[1])];
+    else if ((m = t.match(/^EXP(\d+(?:\.\d+)?)$/))) [key, val] = ['exp', Number(m[1])];
+    else if ((m = t.match(/^(\d+(?:\.\d+)?)H$/))) [key, val] = ['hours', Number(m[1])];
+    else if (NUM_RE.test(t)) [key, val] = ['level', Number(t)];
+    else if ((m = t.match(/^@([A-Z0-9_-]{1,32})$/))) [key, val] = ['target', m[1]];
+    else return { error: `Không hiểu "${t}"` };
+    if (!key) continue;
+    if (key in vals) return { error: `Ghi 2 lần ${t}` };
+    vals[key] = val;
+  }
+
+  if (!opts.size) return { error: 'Chọn kiểu entry: C (Close), G (Good), D (Deep), vd: /cisd buy g' };
+  const { risk = DEFAULT_RISK_USD, exp = null, hours = ARM_DEFAULT_HOURS, level = null, target = null } = vals;
+  if (!(risk > 0)) return { error: 'R phải > 0' };
+  if (exp !== null && !validExp(exp)) return { error: `EXP phải là số phút nguyên từ 0 đến ${EXP_MAX} (0 = GTC)` };
+  if (!(hours > 0 && hours <= ARM_MAX_HOURS)) return { error: `Thời hạn hẹn phải từ trên 0 tới ${ARM_MAX_HOURS}h` };
+  if (level !== null && !(level > 0)) return { error: 'Mức giá phải > 0' };
+
+  return {
+    side,
+    opts: OPTIONS.filter((o) => opts.has(o)), // thứ tự C, G, D
+    risk,
+    exp: exp === null ? null : normExp(exp),
+    target,
+    level,
+    hours,
+  };
+}
+
+/**
+ * Việc cần làm với hẹn khi nến r vừa đóng (thuần, không sửa arm):
+ * 'expire' hết hạn | 'wait' chờ tiếp | 'stale' có tín hiệu nhưng nến báo trễ | 'fire' gửi lệnh.
+ * reached: đã chạm mức giá chưa, tính cả nến r (nến CISD tự chạm mức cũng được).
+ * lagSec: nến r đóng được bao lâu rồi; quá ARM_MAX_LAG_SEC (nến 16:45 NY báo lúc 18:00, nến cuối T6 báo vào CN,
+ * mất kết nối) thì không vào lệnh theo giá cũ.
+ */
+export function decide(arm, r, nowMs, tfSec = TF_SEC) {
+  if (nowMs >= arm.until) return { action: 'expire', reached: arm.reached };
+  const reached = arm.reached || (arm.side === 'BUY' ? r.low <= arm.level : r.high >= arm.level);
+  if (r.cisd !== arm.side || !reached) return { action: 'wait', reached };
+  const lagSec = nowMs / 1000 - (r.time + tfSec);
+  return { action: lagSec <= ARM_MAX_LAG_SEC ? 'fire' : 'stale', reached, lagSec }; // tfSec null => NaN => stale
+}
+
+/**
+ * Lệnh của từng kiểu entry trong hẹn, tính từ nến r (thuần). Chuỗi lệnh giống hệt nút copy dưới tin
+ * (orderPlans/orderText với R, EXP, @id của hẹn) rồi qua parseCommand: SL/TP sai phía => error, không gửi.
+ * Trả [{ opt, text, cmd } | { opt, text, error }].
+ */
+export function armOrders(arm, r, tpR) {
+  const plans = orderPlans(r, tpR)[arm.side];
+  return arm.opts.map((opt) => {
+    const text = `${orderText(plans[opt], arm.risk)}${arm.exp === null ? '' : ` EXP${arm.exp}`}${arm.target ? ` @${arm.target}` : ''}`;
+    const cmd = parseCommand(text);
+    return cmd && !cmd.error ? { opt, text, cmd } : { opt, text, error: cmd?.error ?? 'Không đọc được lệnh' };
+  });
+}
+
+// Gửi lệnh từng kiểu entry của hẹn tới EA ngay (broadcast đồng bộ), mỗi kiểu 1 tin báo chủ bot (vào hàng đợi)
+function fire(arm, r) {
+  const where = `${arm.side === 'BUY' ? 'trên' : 'dưới'} <code>${r.cisdLevel}</code>`;
+  const head = (opt) =>
+    `🤖 Tự vào lệnh <b>${OPTION_NAME[opt]}</b> theo ${CISD_NAME[arm.side]} ${TF_LABEL} (nến ${hhmm(new Date(r.time * 1000))}, đóng ${where})`;
+  for (const o of armOrders(arm, r, getTpR())) {
+    if (o.error) {
+      info(`${armTitle(arm)}: lệnh ${o.opt} không hợp lệ (${o.error}), không gửi: ${o.text}`);
+      notify(`${head(o.opt)}\n⚠️ Lệnh không hợp lệ: ${esc(o.error)}\n<code>${esc(o.text)}</code>\nKHÔNG gửi EA.`);
+      continue;
+    }
+    const lines = toEaLines(o.cmd);
+    const sent = broadcast(lines, o.cmd.target ?? null);
+    info(`${armTitle(arm)}: ${describe(o.cmd).replace(/\n/g, ' | ')} -> ${sent} EA`);
+    log(JSON.stringify(lines));
+    const body = esc(describe(o.cmd));
+    const noEa = o.cmd.target ? `Không có EA @${esc(o.cmd.target)} nào đang kết nối` : 'Không có EA nào đang kết nối';
+    notify(
+      sent > 0 ? `${head(o.opt)}\n✅ ${body} → ${sent} EA` : `${head(o.opt)}\n⚠️ ${body}\n${noEa}: lệnh KHÔNG được gửi, vào tay bằng nút bên dưới.`,
+      { replyMarkup: orderKeyboard(o.cmd) }, // nút copy entry / TP / mức R / SL như khi gõ lệnh tay
+    );
+  }
+}
+
+/**
+ * Gọi ở mỗi nến vừa đóng (session.js, trước khi gửi tin để lệnh tới EA sớm nhất). Không bao giờ throw.
+ * r: kết quả analyzeClosedCandle (null khi chưa đủ nến).
+ */
+export function onClosedCandle(r) {
+  if (!r) return;
+  try {
+    lastClose = r.close;
+    const now = Date.now();
+    for (const side of SIDES) {
+      const arm = arms[side];
+      if (!arm) continue;
+      const d = decide(arm, r, now);
+      if (d.action === 'expire') {
+        expire(side, arm);
+        continue;
+      }
+      if (d.action === 'fire') {
+        setArm(side, null); // 1 lần: hủy và ghi file trước khi gửi, lỗi giữa chừng cũng không bắn lặp
+        fire(arm, r);
+        continue;
+      }
+      if (d.reached && !arm.reached) {
+        arm.reached = true;
+        save();
+        info(`Giá đã chạm ${LEVEL_OP[side]} ${arm.level}: ${armTitle(arm)}`);
+        notify(`📍 Giá đã chạm ${LEVEL_OP[side]} <code>${arm.level}</code>, hẹn ${armTitle(arm)} giờ chỉ chờ CISD`, { silent: true });
+      }
+      if (d.action === 'stale') {
+        const late = Number.isFinite(d.lagSec) ? ` ${Math.round(d.lagSec / 60)} phút` : '';
+        info(`${armTitle(arm)}: CISD nến báo trễ${late}, không vào lệnh`);
+        notify(
+          `⚠️ ${CISD_NAME[side]} ${TF_LABEL} (nến ${hhmm(new Date(r.time * 1000))}) báo trễ${late} (nghỉ phiên, cuối tuần hoặc mất kết nối) nên KHÔNG tự vào lệnh, hẹn vẫn giữ.`,
+        );
+      }
+    }
+  } catch (err) {
+    console.error('[CISD] Lỗi xử lý hẹn:', err.message);
+  }
+}
+
+// ===== Lệnh /cisd =====
+const USAGE = [
+  'Cú pháp hẹn (C = Close, G = Good, D = Deep):',
+  '<code>/cisd buy g</code>: CISD tăng kế tiếp ➜ BUY Good',
+  '<code>/cisd buy g d</code>: 2 kiểu cùng lúc, mỗi kiểu 1 R',
+  '<code>/cisd buy g 4120</code>: chỉ vào sau khi giá đã xuống chạm 4120 (SELL: lên chạm)',
+  `<code>/cisd sell c R20 EXP60 4h @B</code>: R, hết hạn LIMIT, hẹn 4 giờ (mặc định ${ARM_DEFAULT_HOURS}h), chỉ EA @B`,
+  '<code>/cisd off</code> · <code>/cisd off buy</code>: hủy hẹn',
+].join('\n');
+
+// Chi tiết 1 hẹn, nhiều dòng (HTML)
+function armBlock(a) {
+  const n = a.opts.length;
+  const exp = a.exp === null ? `${expText(getExpMin())} (mặc định)` : expText(a.exp);
+  const risk = n > 1 ? `${a.risk}$ mỗi kiểu (tổng ${round(a.risk * n, 2)}$)` : `${a.risk}$`;
+  return [
+    `⏰ ${CISD_NAME[a.side]} ${TF_LABEL} ➜ <b>${a.side} ${a.opts.map((o) => OPTION_NAME[o]).join(' + ')}</b>`,
+    `${risk} · TP ${getTpR()}R · LIMIT ${exp} · ${a.target ? `chỉ EA @${esc(a.target)}` : 'mọi EA'}`,
+    a.level === null ? null : `Chỉ vào sau khi giá chạm ${LEVEL_OP[a.side]} <code>${a.level}</code> (${a.reached ? 'đã chạm' : 'chưa chạm'})`,
+    `Tự hủy lúc ${fmtTime(a.until)}`,
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
+}
+
+function statusText() {
+  const list = SIDES.filter((s) => arms[s]).map((s) => armBlock(arms[s]));
+  const n = countClients();
+  return [
+    list.length ? list.join('\n\n') : 'Không có hẹn CISD nào đang chờ.',
+    n > 0 ? `🖥 ${n} EA đang kết nối` : '⚠️ Chưa có EA nào kết nối',
+    '',
+    USAGE,
+  ].join('\n');
+}
+
+function disarm(text) {
+  const [, side, extra] = text.toUpperCase().split(/\s+/);
+  if (extra || (side && !SIDES.includes(side))) return '⚠️ Hủy hẹn: <code>/cisd off</code>, <code>/cisd off buy</code> hoặc <code>/cisd off sell</code>';
+  const removed = (side ? [side] : SIDES).filter((s) => arms[s]).map((s) => {
+    const a = arms[s];
+    setArm(s, null);
+    info(`Hủy hẹn ${armTitle(a)}`);
+    return a;
+  });
+  return removed.length ? removed.map((a) => `🗑 Đã hủy hẹn ${armTitle(a)}`).join('\n') : 'Không có hẹn nào để hủy.';
+}
+
+/**
+ * Trả lời lệnh /cisd (HTML). arg: phần sau /cisd; sentAtSec: message.date của tin lệnh.
+ * Không tham số = xem hẹn; "off [buy|sell]" = hủy (luôn nhận, kể cả tin cũ); "buy|sell …" = hẹn mới.
+ */
+export function cisdCommand(arg, sentAtSec) {
+  const text = String(arg ?? '').trim();
+  if (!text) return statusText();
+  if (/^OFF\b/i.test(text)) return disarm(text);
+  if (TF_SEC === null) return `⚠️ Hẹn CISD chỉ dùng được khi TIMEFRAME là số phút (đang là ${esc(TIMEFRAME)}).`;
+
+  const a = parseArm(text);
+  if (a.error) return `⚠️ ${esc(a.error)}\nKHÔNG hẹn. Xem cú pháp: /cisd`;
+  // Telegram giữ tin tới 24 giờ: bot vừa khởi động lại thì không nhận hẹn gửi từ lúc bot còn tắt
+  const age = Number.isFinite(sentAtSec) ? Math.floor(Date.now() / 1000) - sentAtSec : 0;
+  if (age > TRADE_MAX_AGE_SEC) {
+    return `⚠️ Lệnh hẹn gửi lúc ${hhmm(new Date(sentAtSec * 1000))} đã quá cũ (bot vừa khởi động lại) nên KHÔNG hẹn.`;
+  }
+
+  const old = arms[a.side];
+  const arm = {
+    side: a.side,
+    opts: a.opts,
+    risk: a.risk,
+    exp: a.exp,
+    target: a.target,
+    level: a.level,
+    reached: a.level === null,
+    until: Date.now() + a.hours * HOUR_MS,
+  };
+  setArm(a.side, arm);
+  info(`Hẹn ${armTitle(arm)}${arm.level === null ? '' : ` sau khi chạm ${LEVEL_OP[arm.side]} ${arm.level}`}, tự hủy lúc ${fmtTime(arm.until)}`);
+
+  const n = countClients(arm.target);
+  const passed = arm.level !== null && lastClose !== null && (arm.side === 'BUY' ? lastClose <= arm.level : lastClose >= arm.level);
+  return [
+    `✅ Đã hẹn${old ? ` (thay hẹn cũ: ${armTitle(old)})` : ''}`,
+    armBlock(arm),
+    passed ? `ℹ️ Giá gần nhất <code>${lastClose}</code> đã ${arm.side === 'BUY' ? 'dưới' : 'trên'} mức này (gõ nhầm thì hẹn lại)` : null,
+    n > 0
+      ? `🖥 ${n} EA nhận lệnh đang kết nối`
+      : `⚠️ Chưa có EA${arm.target ? ` @${esc(arm.target)}` : ''} nào kết nối: tới lúc có tín hiệu mà vẫn chưa có thì lệnh không được gửi`,
+    `Hủy: /cisd off ${arm.side.toLowerCase()}`,
+  ]
+    .filter((l) => l !== null)
+    .join('\n');
+}
+
+// ===== Đọc hẹn đã lưu (cuối file: mọi hằng/hàm ở trên đã sẵn sàng) =====
+const validArm = (a, side) =>
+  a?.side === side &&
+  Array.isArray(a.opts) &&
+  a.opts.length > 0 &&
+  a.opts.every((o) => OPTIONS.includes(o)) &&
+  a.risk > 0 &&
+  (a.exp === null || validExp(a.exp)) &&
+  (a.target === null || typeof a.target === 'string') &&
+  (a.level === null || a.level > 0) &&
+  typeof a.reached === 'boolean' &&
+  Number.isFinite(a.until);
+
+try {
+  const saved = JSON.parse(readFileSync(FILE, 'utf8'));
+  let dropped = false;
+  for (const side of SIDES) {
+    const a = saved[side];
+    if (!a) continue;
+    if (!validArm(a, side)) {
+      console.error(`[CISD] Bỏ hẹn ${side} không hợp lệ trong ${FILE}`);
+      dropped = true;
+    } else if (a.until <= Date.now()) {
+      info(`Bỏ hẹn đã hết hạn lúc bot tắt: ${armTitle(a)}`);
+      dropped = true;
+    } else {
+      arms[side] = a;
+      schedule(side);
+      info(`Đang chờ: ${armTitle(a)}, tự hủy lúc ${fmtTime(a.until)}`);
+    }
+  }
+  if (dropped) save();
+} catch {
+  // chưa có file hoặc file hỏng => không có hẹn
+}

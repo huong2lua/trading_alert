@@ -13,6 +13,7 @@ export function analyzeClosedCandle(closedCandles) {
   if (atr === null) return null;
 
   return {
+    time: closed.time, // giờ mở nến vừa đóng (Unix giây), src/autotrade.js dùng để bỏ nến báo trễ
     open: closed.open,
     high: closed.high,
     low: closed.low,

@@ -7,6 +7,7 @@ import { broadcast, listClients, log } from './bridge/tcp.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR, getExpMin, setExpMin } from './settings.js';
 import { rangeNow } from './range/scheduler.js';
+import { cisdCommand } from './autotrade.js';
 
 const HTML = { parse_mode: 'HTML' };
 
@@ -46,12 +47,23 @@ const HELP = [
   `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> · <code>XAG CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
   'Gửi riêng 1 MT5: thêm <code>@id</code> cuối lệnh, vd <code>BUY 4146 SL 4140 R25 @B</code> (id = EA_ID hoặc số tài khoản, không ghi = mọi EA)',
   '/ea: xem EA đang kết nối · /exp: xem/đổi expired lệnh',
+  '/cisd: hẹn tự vào lệnh khi có CISD, vd <code>/cisd buy g</code> (gõ <code>/cisd</code> để xem cú pháp)',
 ].join('\n');
 
 bot.command('ea', async (ctx) => {
   if (!isOwner(ctx)) return;
   const list = listClients();
   await ctx.reply(list.length ? `🖥 EA đang kết nối:\n${list.map((s) => `• ${esc(s)}`).join('\n')}` : 'Không có EA nào đang kết nối.', HTML);
+});
+
+// /cisd: xem / đặt / hủy hẹn tự vào lệnh khi nến vừa đóng tạo CISD (src/autotrade.js), chỉ chat riêng
+bot.command('cisd', async (ctx) => {
+  if (!isOwner(ctx)) return;
+  try {
+    await ctx.reply(cisdCommand(ctx.match, ctx.msg?.date), HTML);
+  } catch (err) {
+    console.error('Lệnh /cisd lỗi:', err.message);
+  }
 });
 
 // Cài đặt chủ bot đổi được (ở chat nào cũng được): /lệnh = xem, /lệnh <giá trị> = đổi
@@ -142,6 +154,7 @@ export function startBot() {
       { command: 'range', description: 'Biên độ ngày dự kiến của vàng' },
       { command: 'tpr', description: 'Xem/đổi RR' },
       { command: 'exp', description: 'Xem/đổi expired limit (phút)' },
+      { command: 'cisd', description: 'Hẹn tự vào lệnh khi có CISD' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
     ])
     .catch((err) => console.error('setMyCommands lỗi:', err.message));
