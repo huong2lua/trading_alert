@@ -25,7 +25,7 @@ function item(e, passed = false) {
 
 // Bản tin 7h sáng: 24 giờ tới
 export function digestMessage(list, from, to) {
-  const head = `📅 <b>Tin USD high impact</b>\n(${ddmm(from)} ${hhmm(from)} → ${ddmm(to)} ${hhmm(to)})`;
+  const head = `📅 <b>USD</b> (${ddmm(from)} ${hhmm(from)} → ${ddmm(to)} ${hhmm(to)})`;
   if (!list.length) return `${head}\n\n✅ Không có tin USD.`;
   return `${head}\n\n${list.map((e) => item(e)).join('\n\n')}`;
 }

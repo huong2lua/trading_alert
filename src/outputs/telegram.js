@@ -50,8 +50,7 @@ function cisdLine(r) {
 // Dòng RSI quạt mở, chỉ có ở nến quạt đầu tiên sau khi RSI cắt qua cả EMA lẫn WMA (xem indicators/rsi.js)
 function rsiLine(r) {
   if (!r.rsiFan) return null;
-  const values = (op) => `RSI ${r.rsi} ${op} EMA9 ${r.rsiEma} ${op} WMA45 ${r.rsiWma}`;
-  return r.rsiFan === 'BUY' ? `📈 #RSI 🟢 <b>TĂNG</b>: ${values('&gt;')}` : `📉 #RSI 🔴 <b>GIẢM</b>: ${values('&lt;')}`;
+  return r.rsiFan === 'BUY' ? `📈 #RSI 🟢 <b>TĂNG</b>: RSI ${r.rsi}` : `📉 #RSI 🔴 <b>GIẢM</b>: RSI ${r.rsi}`;
 }
 
 // Mức thanh khoản phiên D1 trước (PDH/NYH/NYL/PDL, xem indicators/levels.js) mà High–Low nến vừa đóng chạm tới,
@@ -79,7 +78,7 @@ const LABEL_COPY = {
 };
 
 // ATR và độ lớn nến vừa đóng (High − Low) tính theo ATR
-const candleLine = (r) => `Nến: ${r.rangeATR2 ?? '–'} x.ATR(${r.atr})`;
+const candleLine = (r) => `Nến: ${r.rangeATR2 ?? '–'}x . ATR(${r.atr})`;
 
 export function formatMessage0(r, { mode = 'color' } = {}) {
   const [status, detail] = headerParts(r, mode);
