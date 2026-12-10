@@ -34,7 +34,7 @@ export function calcMacd4C(closedCandles) {
   const signal = signalAt(n - 1);
   const prevSignal = signalAt(n - 2);
 
-  // Đếm lùi số nến liên tiếp cùng màu / cùng tín hiệu (tính lại từ dữ liệu nên không mất khi reconnect)
+  // Đếm lùi số nến liên tiếp cùng tín hiệu (tính lại từ dữ liệu nên không mất khi reconnect)
   const countStreak = (getter, value) => {
     if (value === null) return 0;
     let k = 0;
@@ -50,7 +50,6 @@ export function calcMacd4C(closedCandles) {
     macdSignal: signal, // = isBuySignal / isSellSignal
     macdPrevSignal: prevSignal,
     signalChanged: signal !== null && signal !== prevSignal,
-    colorStreak: countStreak(stateAt, state),
-    signalStreak: countStreak(signalAt, signal),
+    signalStreak: countStreak(signalAt, signal), // chỉ dòng đầu tin mode 'signal' dùng
   };
 }

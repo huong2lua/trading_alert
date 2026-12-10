@@ -21,46 +21,51 @@ const STATE_LABEL = {
   DOWN_STRONG: 'Bán mạnh',
 };
 const SIGNAL_LABEL = { BUY: '🟢 BUY', SELL: '🔴 SELL' };
-const SIDE_ICON = { BUY: '🟢', SELL: '🔴' }; // chấm tín hiệu: đầu tin đổi màu và nút giá
+const SIDE_ICON = { BUY: '🟢', SELL: '🔴' }; // chấm tín hiệu trên nút giá
 const label = (map, k) => map[k] ?? '⚪ N/A';
 
-// Dòng đầu tin: khác nhau giữa đổi / không đổi trạng thái
-// mode: 'color' | 'signal'
-// Trả về [phần đầu, phần chi tiết "tín hiệu | trạng thái"], ghép liền thành 1 dòng:
-// giữ => "⏸️🔴 SELL | …", đổi => "🔄🟢⬌🔴 SELL | …" (chấm trước ⬌ = tín hiệu nến trước, có thể trùng)
-function headerParts(r, mode) {
+// Đổi trạng thái MACD theo mode: 'color' = đổi 1 trong 4 màu, 'signal' = đổi BUY <-> SELL (giống session.js)
+const stateChanged = (r, mode) => (mode === 'signal' ? r.signalChanged : r.macdChanged);
+
+// Số tín hiệu của nến vừa đóng (0–3): đổi trạng thái MACD, CISD, RSI quạt mở. Chạm mức PDH/PDL/NYH/NYL không tính.
+// > 0 đúng khi session.js forward tin sang FORWARD_CHAT_ID
+const signalCount = (r, mode) => [stateChanged(r, mode), r.cisd, r.rsiFan].filter(Boolean).length;
+const keycap = (n) => `${n}\uFE0F\u20E3`; // 2 => 2️⃣
+
+// Dòng đầu tin sau phần sao: "tín hiệu | trạng thái"
+// color: giữ => "🔴 SELL | Mua yếu", đổi => "🔴 SELL | Mua mạnh ➜ <b>Mua yếu</b>"
+function statusText(r, mode) {
   const signal = label(SIGNAL_LABEL, r.macdSignal);
   const state = label(STATE_LABEL, r.macdState);
-  const changedHead = `🔄${SIDE_ICON[r.macdPrevSignal] ?? '⚪'}⬌`;
   if (mode === 'signal') {
     return r.signalChanged
-      ? [changedHead, `<b>${signal}</b> | đổi từ ${label(SIGNAL_LABEL, r.macdPrevSignal)} · ${state}`]
-      : ['⏸️', `${signal} | nến thứ ${r.signalStreak} · ${state}`];
+      ? `<b>${signal}</b> | đổi từ ${label(SIGNAL_LABEL, r.macdPrevSignal)} · ${state}`
+      : `${signal} | nến thứ ${r.signalStreak} · ${state}`;
   }
-  return r.macdChanged
-    ? [changedHead, `${signal} | ${label(STATE_LABEL, r.macdPrevState)} ➜ <b>${state}</b>`]
-    : ['⏸️', `${signal} | ${state} – nến thứ ${r.colorStreak}`];
+  return r.macdChanged ? `${signal} | ${label(STATE_LABEL, r.macdPrevState)} ➜ <b>${state}</b>` : `${signal} | ${state}`;
 }
+
+// Các dòng giữa tin (CISD, RSI, chạm mức) không có emoji, chỉ dòng đầu và dòng 🕯️ cuối có
 
 // Dòng CISD, chỉ có khi nến vừa đóng tạo CISD (xem indicators/cisd.js)
 function cisdLine(r) {
   if (!r.cisd) return null;
   return r.cisd === 'BUY'
-    ? `↩️ #CISD 🟢 <b>TĂNG</b>: đóng trên <code>${r.cisdLevel}</code>`
-    : `↩️ #CISD 🔴 <b>GIẢM</b>: đóng dưới <code>${r.cisdLevel}</code>`;
+    ? `#CISD <b>TĂNG</b>: đóng trên <code>${r.cisdLevel}</code>`
+    : `#CISD <b>GIẢM</b>: đóng dưới <code>${r.cisdLevel}</code>`;
 }
 
 // Dòng RSI quạt mở, chỉ có ở nến quạt đầu tiên sau khi RSI cắt qua cả EMA lẫn WMA (xem indicators/rsi.js)
 function rsiLine(r) {
   if (!r.rsiFan) return null;
-  return r.rsiFan === 'BUY' ? `🔼 #RSI <b>TĂNG</b>: ${r.rsi}` : `🔽 #RSI <b>GIẢM</b>: ${r.rsi}`;
+  return `#RSI <b>${r.rsiFan === 'BUY' ? 'TĂNG' : 'GIẢM'}</b>: ${r.rsi}`;
 }
 
 // Mức thanh khoản phiên D1 trước (PDH/NYH/NYL/PDL, xem indicators/levels.js) mà High–Low nến vừa đóng chạm tới,
 // mỗi mức 1 dòng từ cao xuống thấp: nến đóng trên hay dưới mức. Không chạm mức nào => không có dòng
 const CLOSE_SIDE = { above: 'đóng trên', below: 'đóng dưới', at: 'đóng đúng mức' };
 const levelLines = (r) =>
-  touchedLevels(r).map((t) => `💧 Chạm ${t.names.join('/')} <code>${t.level}</code>: ${CLOSE_SIDE[t.side]}`);
+  touchedLevels(r).map((t) => `Chạm ${t.names.join('/')} <code>${t.level}</code>: ${CLOSE_SIDE[t.side]}`);
 
 // Tag giờ gửi tin (giờ VN), vd #T0715 #D09122026
 function timeTags() {
@@ -81,12 +86,13 @@ const LABEL_COPY = {
 
 // Dòng cuối: độ lớn nến vừa đóng (High − Low) theo ATR, ATR (làm tròn 1 chữ số chỉ để hiển thị) và tag giờ gửi
 const fixed1 = (v) => (Number.isFinite(v) ? v.toFixed(1) : '–');
-const candleLine = (r) => `🕯️${fixed1(r.rangeATR2)}x.ATR(${fixed1(r.atr)}) ${timeTags()}`;
+const candleLine = (r) => `🕯️${fixed1(r.rangeATR2)}x_ATR(${fixed1(r.atr)}) ${timeTags()}`;
 
+// Dòng đầu: "N️⃣⭐️ " (N = số tín hiệu, không có tín hiệu thì bỏ) + "tín hiệu | trạng thái"
 export function formatMessage0(r, { mode = 'color' } = {}) {
-  const [status, detail] = headerParts(r, mode);
+  const n = signalCount(r, mode);
   return [
-    `${status}${detail}`,
+    `${n > 0 ? `${keycap(n)}⭐️ ` : ''}${statusText(r, mode)}`,
     cisdLine(r),
     rsiLine(r),
     ...levelLines(r),
