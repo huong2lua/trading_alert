@@ -21,36 +21,39 @@ const STATE_LABEL = {
   DOWN_STRONG: 'Bán mạnh',
 };
 const SIGNAL_LABEL = { BUY: '🟢 BUY', SELL: '🔴 SELL' };
+const SIDE_ICON = { BUY: '🟢', SELL: '🔴' }; // chấm tín hiệu: đầu tin đổi màu và nút giá
 const label = (map, k) => map[k] ?? '⚪ N/A';
 
 // Dòng đầu tin: khác nhau giữa đổi / không đổi trạng thái
 // mode: 'color' | 'signal'
-// Trả về [trạng thái ngắn đặt cạnh tag, dòng chi tiết "tín hiệu | trạng thái" bên dưới]
+// Trả về [phần đầu, phần chi tiết "tín hiệu | trạng thái"], ghép liền thành 1 dòng:
+// giữ => "⏸️🔴 SELL | …", đổi => "🔄🟢⬌🔴 SELL | …" (chấm trước ⬌ = tín hiệu nến trước, có thể trùng)
 function headerParts(r, mode) {
   const signal = label(SIGNAL_LABEL, r.macdSignal);
   const state = label(STATE_LABEL, r.macdState);
+  const changedHead = `🔄${SIDE_ICON[r.macdPrevSignal] ?? '⚪'}⬌`;
   if (mode === 'signal') {
     return r.signalChanged
-      ? ['🔄 <b>ĐỔI TÍN HIỆU</b>', `<b>${signal}</b> | đổi từ ${label(SIGNAL_LABEL, r.macdPrevSignal)} · ${state}`]
-      : ['⏸️ Giữ', `${signal} | nến thứ ${r.signalStreak} · ${state}`];
+      ? [changedHead, `<b>${signal}</b> | đổi từ ${label(SIGNAL_LABEL, r.macdPrevSignal)} · ${state}`]
+      : ['⏸️', `${signal} | nến thứ ${r.signalStreak} · ${state}`];
   }
   return r.macdChanged
-    ? ['🔄 <b>ĐỔI MÀU</b>', `${signal} | ${label(STATE_LABEL, r.macdPrevState)} ➜ <b>${state}</b>`]
-    : ['⏸️ Giữ', `${signal} | ${state} – nến thứ ${r.colorStreak}`];
+    ? [changedHead, `${signal} | ${label(STATE_LABEL, r.macdPrevState)} ➜ <b>${state}</b>`]
+    : ['⏸️', `${signal} | ${state} – nến thứ ${r.colorStreak}`];
 }
 
 // Dòng CISD, chỉ có khi nến vừa đóng tạo CISD (xem indicators/cisd.js)
 function cisdLine(r) {
   if (!r.cisd) return null;
   return r.cisd === 'BUY'
-    ? `🔃 #CISD 🟢 <b>TĂNG</b>: đóng trên <code>${r.cisdLevel}</code>`
-    : `🔃 #CISD 🔴 <b>GIẢM</b>: đóng dưới <code>${r.cisdLevel}</code>`;
+    ? `↩️ #CISD 🟢 <b>TĂNG</b>: đóng trên <code>${r.cisdLevel}</code>`
+    : `↩️ #CISD 🔴 <b>GIẢM</b>: đóng dưới <code>${r.cisdLevel}</code>`;
 }
 
 // Dòng RSI quạt mở, chỉ có ở nến quạt đầu tiên sau khi RSI cắt qua cả EMA lẫn WMA (xem indicators/rsi.js)
 function rsiLine(r) {
   if (!r.rsiFan) return null;
-  return r.rsiFan === 'BUY' ? `📈 #RSI 🟢 <b>TĂNG</b>: RSI ${r.rsi}` : `📉 #RSI 🔴 <b>GIẢM</b>: RSI ${r.rsi}`;
+  return r.rsiFan === 'BUY' ? `🔼 #RSI <b>TĂNG</b>: ${r.rsi}` : `🔽 #RSI <b>GIẢM</b>: ${r.rsi}`;
 }
 
 // Mức thanh khoản phiên D1 trước (PDH/NYH/NYL/PDL, xem indicators/levels.js) mà High–Low nến vừa đóng chạm tới,
@@ -66,7 +69,6 @@ function timeTags() {
 }
 
 // ===== Bàn phím: hàng nhãn và 6 nút copy (lệnh dựng ở src/orders.js) =====
-const SIDE_ICON = { BUY: '🟢', SELL: '🔴' }; // chấm trên nút giá
 const OPT_NAME = { C: 'Close', G: 'Good', D: 'Deep' };
 // 6 mức close ∓ m·ATR (indicators/atr.js) cho 1 chiều, đúng dạng dòng thông số cuối tin cũ: "buy: … - … - …"
 const levelLine = (r, name, prefix) => `${name}: ${LEVEL_KEYS.map((k) => r[prefix + k]).join(' - ')}`;
@@ -77,14 +79,14 @@ const LABEL_COPY = {
   D: (r) => `High: ${r.high}, Low: ${r.low}`,
 };
 
-// ATR và độ lớn nến vừa đóng (High − Low) tính theo ATR
-const candleLine = (r) => `Nến: ${r.rangeATR2 ?? '–'}x . ATR(${r.atr})`;
+// Dòng cuối: độ lớn nến vừa đóng (High − Low) theo ATR, ATR (làm tròn 1 chữ số chỉ để hiển thị) và tag giờ gửi
+const fixed1 = (v) => (Number.isFinite(v) ? v.toFixed(1) : '–');
+const candleLine = (r) => `🕯️${fixed1(r.rangeATR2)}x.ATR(${fixed1(r.atr)}) ${timeTags()}`;
 
 export function formatMessage0(r, { mode = 'color' } = {}) {
   const [status, detail] = headerParts(r, mode);
   return [
-    `${timeTags()} ${status}`,
-    detail,
+    `${status}${detail}`,
     cisdLine(r),
     rsiLine(r),
     ...levelLines(r),
