@@ -54,7 +54,7 @@ export async function runSession() {
       console.error('Chart error:', err.code, err.message);
       client.close();
     });
-    chart.on('symbolLoaded', (info) => console.log(`Symbol loaded => ${info.pro_name ?? SYMBOL}`));
+    chart.on('symbolLoaded', (info) => console.log(`Loaded => ${info.pro_name ?? SYMBOL}`));
 
     // Socket có thể treo mà không bắn 'close' => tự đóng (chỉ tính lúc thị trường mở)
     watchdog = staleWatchdog(STALE_TIMEOUT_MS, WATCHDOG_TICK_MS, (idle) => {
