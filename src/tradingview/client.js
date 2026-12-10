@@ -5,7 +5,8 @@ import { decodeFrames, encodeHeartbeat, encodePacket } from './protocol.js';
 import { getAuthToken } from './auth.js';
 import { ChartSession } from './chart.js';
 
-const WS_URL = 'wss://data.tradingview.com/socket.io/websocket?from=chart&type=chart';
+// credentials.server: 'data' (tài khoản miễn phí, ẩn danh) hoặc 'prodata' (tài khoản trả phí)
+const wsUrl = (server = 'data') => `wss://${server}.tradingview.com/socket.io/websocket?from=chart&type=chart`;
 const ORIGIN = 'https://www.tradingview.com';
 const USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
@@ -51,7 +52,7 @@ export class TradingViewClient extends Emitter {
       this.#fail(new TradingViewError('TIMEOUT', `Kết nối chưa sẵn sàng sau ${connectTimeoutMs} ms`));
     }, connectTimeoutMs);
 
-    this.#ws = new WebSocket(WS_URL, {
+    this.#ws = new WebSocket(wsUrl(credentials?.session ? credentials.server : 'data'), {
       headers: {
         Origin: ORIGIN,
         'User-Agent': USER_AGENT,
@@ -174,7 +175,9 @@ export class TradingViewClient extends Emitter {
       if (frame.type !== 'packet') continue; // tin chào hoặc khung hỏng
       const { packet } = frame;
       if (packet.m === 'protocol_error') {
-        this.emit('error', new TradingViewError('PROTOCOL_ERROR', `Lỗi giao thức: ${String(packet.p[0] ?? '')}`, { details: packet.p }));
+        const reason = String(packet.p[0] ?? '');
+        const hint = reason.includes('pro on free cluster') ? ' (tài khoản trả phí: đặt TV_SERVER=prodata trong .env)' : '';
+        this.emit('error', new TradingViewError('PROTOCOL_ERROR', `Lỗi giao thức: ${reason}${hint}`, { details: packet.p }));
         this.#closeSocket();
         continue;
       }

@@ -27,7 +27,14 @@ export const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 export const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 export const FORWARD_CHAT_ID = process.env.FORWARD_CHAT_ID || null; // kênh B nhận bản forward tin đổi màu MACD hoặc có CISD, trống => tắt
 
-export const credentials = process.env.TV_SESSION && process.env.TV_SIGNATURE ? { session: process.env.TV_SESSION, signature: process.env.TV_SIGNATURE } : undefined;
+// Cụm server WebSocket: 'data' cho tài khoản miễn phí, 'prodata' cho tài khoản trả phí (Essential trở lên).
+// Sai cụm thì TradingView trả lỗi "pro on free cluster"
+const TV_SERVERS = ['data', 'prodata'];
+const tvServer = process.env.TV_SERVER || 'data';
+if (!TV_SERVERS.includes(tvServer)) console.warn(`TV_SERVER="${tvServer}" không hợp lệ (data | prodata), dùng data`);
+export const credentials = process.env.TV_SESSION && process.env.TV_SIGNATURE
+  ? { session: process.env.TV_SESSION, signature: process.env.TV_SIGNATURE, server: TV_SERVERS.includes(tvServer) ? tvServer : 'data' }
+  : undefined;
 
 // ===== Economic calendar (ForexFactory) =====
 export const FF_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
