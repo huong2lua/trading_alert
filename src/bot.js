@@ -43,7 +43,7 @@ const HELP = [
   '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60</code> (LIMIT hết hạn sau 60 phút, EXP0 = GTC; không ghi = mặc định /exp)',
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
-  `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
+  `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> · <code>XAG CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
   'Gửi riêng 1 MT5: thêm <code>@id</code> cuối lệnh, vd <code>BUY 4146 SL 4140 R25 @B</code> (id = EA_ID hoặc số tài khoản, không ghi = mọi EA)',
   '/ea: xem EA đang kết nối · /exp: xem/đổi expired lệnh',
 ].join('\n');

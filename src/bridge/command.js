@@ -11,6 +11,7 @@ import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 //   SL 4146.15 | TP 4164.75 | BE | CANCEL | CLOSE [BUY|SELL]
 // Tiền tố cặp (tuỳ chọn, xem BRIDGE_SYMBOLS trong config): không ghi = vàng.
 //   BTC BUY 95000 SL 94200 TP 97000 R25 | EURUSD SELL 1.0852 SL 1.087 R20 | BTC SL 94500 | EU CLOSE BUY
+//   XAG BUY 31.255 SL 31.05 R25 | SILVER BE                (bạc: XAG, SILVER hoặc XAGUSD)
 // Tiền tố ALL = mọi cặp trên tài khoản, chỉ dùng với CLOSE [BUY|SELL], CANCEL, BE:
 //   ALL CLOSE | ALL CLOSE SELL | ALL CANCEL | ALL BE   (BE dùng beOffset riêng từng cặp)
 // Hậu tố @<id> (tuỳ chọn) = chỉ gửi tới EA có EA_ID hoặc số tài khoản trùng; không ghi = mọi EA:

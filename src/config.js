@@ -62,6 +62,7 @@ export const NY_SESSION_END = 17; // 17:00 NY
 // key = tên gửi EA (EA tự dò hậu tố broker: BTCUSDm, EURUSD.c, ...). digits: làm tròn nút copy. beOffset: đơn vị giá.
 export const BRIDGE_SYMBOLS = {
   XAUUSD: { aliases: ['XAU', 'GOLD'], digits: 2, beOffset: 0.1 },
+  XAGUSD: { aliases: ['XAG', 'SILVER'], digits: 3, beOffset: 0.01 }, // bạc: giá 3 số lẻ, BE 10 point
   BTCUSD: { aliases: ['BTC'], digits: 2, beOffset: 10 },
   EURUSD: { aliases: ['EU'], digits: 5, beOffset: 0.0001 },
   GBPUSD: { aliases: ['GU'], digits: 5, beOffset: 0.0001 },
