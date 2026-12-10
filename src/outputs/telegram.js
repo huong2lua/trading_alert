@@ -47,6 +47,13 @@ function cisdLine(r) {
     : `🔃 #CISD 🔴 <b>GIẢM</b>: đóng dưới <code>${r.cisdLevel}</code>`;
 }
 
+// Dòng RSI quạt mở, chỉ có ở nến quạt đầu tiên sau khi RSI cắt qua cả EMA lẫn WMA (xem indicators/rsi.js)
+function rsiLine(r) {
+  if (!r.rsiFan) return null;
+  const values = (op) => `RSI ${r.rsi} ${op} EMA9 ${r.rsiEma} ${op} WMA45 ${r.rsiWma}`;
+  return r.rsiFan === 'BUY' ? `📈 #RSI 🟢 <b>TĂNG</b>: ${values('&gt;')}` : `📉 #RSI 🔴 <b>GIẢM</b>: ${values('&lt;')}`;
+}
+
 // Mức thanh khoản phiên D1 trước (PDH/NYH/NYL/PDL, xem indicators/levels.js) mà High–Low nến vừa đóng chạm tới,
 // mỗi mức 1 dòng từ cao xuống thấp: nến đóng trên hay dưới mức. Không chạm mức nào => không có dòng
 const CLOSE_SIDE = { above: 'đóng trên', below: 'đóng dưới', at: 'đóng đúng mức' };
@@ -80,6 +87,7 @@ export function formatMessage0(r, { mode = 'color' } = {}) {
     `${timeTags()} ${status}`,
     detail,
     cisdLine(r),
+    rsiLine(r),
     ...levelLines(r),
     '',
     candleLine(r),

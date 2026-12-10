@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Overview
 
 A long-running Node.js (ESM) process that does the following around Telegram:
-1. **XAUUSD M15 signal feed**: streams OANDA:XAUUSD 15-minute candles from TradingView. Each time a candle closes, it computes ATR, a 4-colour MACD state, a CISD check, whether the candle touched the previous day's PDH/PDL/NYH/NYL, the candle's range in ATR and ATR-based entry levels, then posts a message with copy-to-clipboard inline buttons.
+1. **XAUUSD M15 signal feed**: streams OANDA:XAUUSD 15-minute candles from TradingView. Each time a candle closes, it computes ATR, a 4-colour MACD state, a CISD check, an RSI fan signal (RSI14 / EMA9 / WMA45), whether the candle touched the previous day's PDH/PDL/NYH/NYL, the candle's range in ATR and ATR-based entry levels, then posts a message with copy-to-clipboard inline buttons.
 2. **USD high-impact economic calendar** (from the ForexFactory JSON feed): sends a digest at 07:00 Mon–Fri Asia/Ho_Chi_Minh (none on Sat/Sun), a pre-alert 30 min before each event, and handles the bot commands `/today` and `/week`.
 3. **Telegram → MT5 bridge**: the owner pastes a trade command into a private chat with the bot, and the bot pushes it over TCP to every connected MT5 EA (`mt5/ea.mq5`).
 
@@ -27,14 +27,14 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 `.env` is loaded through `dotenv/config` in `src/config.js`:
 - `TELEGRAM_BOT_TOKEN` (required: `src/outputs/telegram.js` throws on import without it), `TELEGRAM_CHAT_ID` (signal channel).
 - `TV_SESSION` + `TV_SIGNATURE`: optional TradingView auth. Without both, the client connects anonymously.
-- `FORWARD_CHAT_ID`: optional. When the MACD state changes (`changed` in `session.js`) or the closed candle makes a CISD (`hasCisd`), the signal message just sent to `TELEGRAM_CHAT_ID` is forwarded here via `forwardTelegram`. The bot must be able to post there.
+- `FORWARD_CHAT_ID`: optional. When the MACD state changes (`changed` in `session.js`) or the closed candle makes a CISD or an RSI fan signal (`hasEvent`), the signal message just sent to `TELEGRAM_CHAT_ID` is forwarded here via `forwardTelegram`. The bot must be able to post there.
 - `CAL_DIGEST_CHAT_ID`, `CAL_ALERT_CHAT_ID`: optional. Both default to `TELEGRAM_CHAT_ID`.
 - `SOCKET_TOKEN`: the shared secret EAs send in HELLO. Without it the bridge does not start.
 - `TELEGRAM_OWNER_ID`: the only Telegram user whose private messages are treated as trade commands.
 - `BRIDGE_LOG`: optional. `1` prints the per-command and EA connect/disconnect `[BRIDGE]` logs (set it locally, leave it out on the server). Errors, warnings and the startup line always print.
 - `RANGE_CHAT_ID` (default `TELEGRAM_CHAT_ID`), `RANGE_REPORT_TIME` (`HH:MM` VN time, default `07:00`, `off` disables) and `RANGE_ALERTS` (percentiles, default `50,90`, empty disables): optional, read by `src/range/scheduler.js` (`RANGE_CHAT_ID` also by `run.js --now`).
 
-All tunables (symbol, timeframe, ATR/MACD lengths, CISD min series length, history, calendar hours/intervals) are constants in `src/config.js`.
+All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min series length, history, calendar hours/intervals) are constants in `src/config.js`.
 
 ## Architecture
 
@@ -53,9 +53,10 @@ All tunables (symbol, timeframe, ATR/MACD lengths, CISD min series length, histo
 
 **Signal pipeline**
 - `session.js`: `runSession()` opens one TradingView connection (`TradingViewClient` from `src/tradingview/`) and resolves when the client closes; it never rejects. Any chart error closes the client, so a broken session ends instead of hanging. A closed candle is detected when the forming candle's `time` changes (each tick only reads `chart.lastCandle`). The first update only records the open time. It then calls `analyzeClosedCandle(chart.candles.slice(0, -1))`, so the last element passed in is the candle that just closed. `staleWatchdog` reconnects after `STALE_TIMEOUT_MS` without updates while the gold market is open. While it is closed the connection is kept, so the first update of the new week still triggers analysis of Friday's last candle.
-- `analyze.js`: merges the outputs of `indicators/*` into one flat result object (`open`/`high`/`low`/`close`, `atr`, `rangeATR2` = candle range / ATR, `macd*`, `cisd*`, `pdh`/`pdl`/`nyh`/`nyl`, `upper0382…upper2000` / `lower0382…lower2000`).
+- `analyze.js`: merges the outputs of `indicators/*` into one flat result object (`open`/`high`/`low`/`close`, `atr`, `rangeATR2` = candle range / ATR, `macd*`, `cisd*`, `rsi`/`rsiEma`/`rsiWma`/`rsiFan`, `pdh`/`pdl`/`nyh`/`nyl`, `upper0382…upper2000` / `lower0382…lower2000`).
 - `indicators/atr.js` `calcLevels` builds the level keys as `close ± m*ATR` for m in `[0.382, 0.5, 0.618, 0.786, 1, 2]`, zero-padded to 4 digits. `orderPlans` in `src/orders.js` reads these keys by name, so renaming a level breaks the buttons. The key suffixes are exported as `LEVEL_KEYS`, and the Good label button lists all 6 levels from them.
-- `indicators/macd4c.js` ports a Pine-style 4-colour MACD (MACD line only, no signal line) and maps colour states to BUY/SELL. Its `ema` is SMA-seeded like Pine.
+- `indicators/macd4c.js` ports a Pine-style 4-colour MACD (MACD line only, no signal line) and maps colour states to BUY/SELL.
+- `indicators/ma.js`: the shared `ema` (SMA-seeded like Pine `ta.ema`, skips leading `null`s so it can smooth RSI) and `wma` (weights 1..len, `null` while the window holds a `null`, like `ta.wma`).
 - `src/orders.js`: `orderPlans(r, tpR)` returns the 6 button orders `{ BUY: { C, G, D }, SELL: { C, G, D } }`, each `{ side, entries, sl, tp }`, where C = Close, G = Good and D = Deep. `orderText(plan)` turns one into the copy string. `buildKeyboard` uses them.
 - `indicators/cisd.js` `calcCisd` checks the closed candle for a pure CISD (no liquidity sweep required).
   - Bullish CISD: the closed candle is the first close above the open of the first candle in the latest run of consecutive bearish candles. A bearish CISD is the mirror case. A doji (close = open) belongs to no run.
@@ -63,6 +64,11 @@ All tunables (symbol, timeframe, ATR/MACD lengths, CISD min series length, histo
   - It returns `cisd` (`BUY`/`SELL`/`null`) and `cisdLevel` (the open of the run's first candle).
   - It is recomputed from the candle history on every close and keeps no state.
   - When it fires, `formatMessage0` adds a `🔃 #CISD` line and `session.js` forwards the message to `FORWARD_CHAT_ID`. The bell is unchanged: the message stays silent unless the MACD state changed. On M15 gold it fires about 9 times on a full trading day with `MIN_SERIES_LEN = 2` (about 25 with 1).
+- `indicators/rsi.js` `calcRsiFan` ports the owner's "RSI Pro" TradingView indicator: RSI(`RSI_LEN` 14) of close (`rsiSeries`, Wilder RMA like `ta.rsi`), EMA(`RSI_EMA_LEN` 9) of the RSI and WMA(`RSI_WMA_LEN` 45) of that EMA (double smoothing).
+  - A bearish fan at a candle: RSI < EMA < WMA, all three lower than on the previous candle, and both gaps (EMA−RSI, WMA−EMA) wider than on the previous candle. A bullish fan is the mirror case.
+  - An episode is a run of candles where RSI is beyond both lines (below both for SELL), i.e. after RSI has crossed both. Only the first fan candle of an episode signals; RSI crossing back over either line ends the episode. If the walk back reaches the start of the data without finding the episode start, nothing is reported.
+  - It returns `rsi`/`rsiEma`/`rsiWma` (2 decimals) and `rsiFan` (`BUY`/`SELL`/`null`). It is recomputed from the candle history on every close and keeps no state. It needs about 70 bars, and with 500 the RMA has converged, so values match TradingView.
+  - When it fires, `formatMessage0` adds a `📉 #RSI` / `📈 #RSI` line with the three values and `session.js` forwards the message to `FORWARD_CHAT_ID`. The bell is unchanged. On M15 gold it fires about 9.5 times a trading day (Sep–Dec 2026); it agrees with the MACD signal about 98% of the time and has no edge on its own (16 candles later price had moved −0.14 ATR on average in the signal's direction).
 - `indicators/levels.js`: the previous day's liquidity levels for the closed candle, with the same definitions as `/liq`.
   - `calcDayLevels(candles)` returns `{ pdh, pdl, nyh, nyl }`. PDH/PDL are the high/low of the previous D1 session (17:00 → 17:00 NY, `MARKET_CLOSE_HOUR_NY`). NYH/NYL are the high/low of that session's candles from `NY_SESSION_START` to `NY_SESSION_END` NY time. The levels come from the signal candles themselves, so `runSession` opens no extra connection.
   - "Previous" is relative to the closed candle's own session, not to now. The 16:45 NY candle is only reported at 18:00 NY and Friday's last candle on Sunday, and both still use the day before their own session. Over weekends and holidays the previous session is the latest one with candles. This is why `liquidityLevels`, which picks by `nowSec`, is not reused.
@@ -73,7 +79,7 @@ All tunables (symbol, timeframe, ATR/MACD lengths, CISD min series length, histo
 
 **Telegram** (`outputs/telegram.js`): one shared grammY `bot` instance with the auto-retry plugin. Sending and command handling both use it. `sendTelegram` always uses HTML parse mode and swallows errors, so a Telegram failure never kills the TradingView session. HTML-escape any dynamic text (see `esc` in `calendar/format.js`).
 - `formatMessage0(r, { mode })` builds the message in this order:
-  1. the header line, the detail line, the CISD line and the `💧 Chạm …` lines (only for levels the candle touched, see `indicators/levels.js`), then a blank line. The detail line puts the signal first, then the colour state, e.g. `🔴 SELL | Mua yếu – nến thứ 5`;
+  1. the header line, the detail line, the CISD line, the `#RSI` line and the `💧 Chạm …` lines (only for levels the candle touched, see `indicators/levels.js`), then a blank line. The detail line puts the signal first, then the colour state, e.g. `🔴 SELL | Mua yếu – nến thứ 5`;
   2. the line `Nến: <range> x.ATR(<atr>)`.
 
   Blank lines are separators, so the line list filters only `null`, never `Boolean`.

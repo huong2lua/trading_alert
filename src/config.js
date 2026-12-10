@@ -5,6 +5,10 @@ export const TIMEFRAME = process.env.TIMEFRAME || '15';
 export const ATR_LEN = 14;
 export const MACD_FAST = 12;
 export const MACD_SLOW = 26;
+// RSI quạt mở (indicators/rsi.js), giống chỉ báo RSI Pro: RSI của close, EMA của RSI, WMA của đường EMA đó
+export const RSI_LEN = 14;
+export const RSI_EMA_LEN = 9;
+export const RSI_WMA_LEN = 45;
 export const MIN_SERIES_LEN = 2; // CISD: số nến tối thiểu của 1 chuỗi. Đặt 2 để bỏ các chuỗi chỉ có 1 nến, 1 = như cũ
 export const HISTORY = 500;
 export const RECONNECT_DELAY_MS = 5000;

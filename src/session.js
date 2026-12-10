@@ -17,19 +17,19 @@ import { analyzeClosedCandle } from './analyze.js';
 import { staleWatchdog } from './market.js';
 import { formatMessage0, sendTelegram, forwardTelegram, buildKeyboard } from './outputs/telegram.js';
 
-// Gửi tin cho nến vừa đóng; đổi trạng thái hoặc có CISD thì forward sang kênh B
+// Gửi tin cho nến vừa đóng; đổi trạng thái, có CISD hoặc có RSI quạt mở thì forward sang kênh B
 function publish(result) {
   if (!result) return;
   const changed = CHANGE_MODE === 'signal' ? result.signalChanged : result.macdChanged;
-  const hasCisd = Boolean(result.cisd);
-  if (SEND_ONLY_ON_CHANGE && !changed && !hasCisd) return;
+  const hasEvent = Boolean(result.cisd || result.rsiFan);
+  if (SEND_ONLY_ON_CHANGE && !changed && !hasEvent) return;
 
   // console.log(result); // open only when test
   sendTelegram(formatMessage0(result, { mode: CHANGE_MODE }), {
     replyMarkup: buildKeyboard(result),
     silent: SILENT_WHEN_UNCHANGED && !changed, // chỉ có chuông khi đổi trạng thái
   }).then((msg) => {
-    if ((changed || hasCisd) && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
+    if ((changed || hasEvent) && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
   });
 }
 
