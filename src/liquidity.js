@@ -2,6 +2,7 @@ import { getCandlesMany } from './tradingview/index.js';
 import { SYMBOL, credentials, NY_SESSION_START, NY_SESSION_END } from './config.js';
 import { round } from './utils.js';
 import { NY_TZ, pad2, zonedParts } from './time.js';
+import { dayStart } from './indicators/levels.js';
 
 const DAY = 86400; // giây
 const nyHour = (ms) => zonedParts(ms, NY_TZ).hour;
@@ -42,10 +43,27 @@ export function liquidityLevels(days, weeks, hours, nowSec = Date.now() / 1000) 
   };
 }
 
-export async function getLiquidityLevels() {
+async function fetchLiquidityLevels(nowSec) {
   const q = (timeframe, count) => ({ symbol: SYMBOL, timeframe, count, credentials });
   const [days, weeks, hours] = await getCandlesMany([q('D', 3), q('W', 3), q('60', 120)]); // 1 kết nối cho cả 3
-  return liquidityLevels(days, weeks, hours);
+  return liquidityLevels(days, weeks, hours, nowSec); // cùng mốc với khoá cache, tải xong sau 17:00 vẫn đúng phiên của khoá
+}
+
+// Kết quả chỉ đổi khi phiên D1 đóng (17:00 NY; tuần W1 đóng lúc 17:00 T6) => giữ tới mốc 17:00 NY kế tiếp.
+// Gọi trùng lúc đang tải thì dùng chung 1 lần tải; tải lỗi thì không giữ, lần gọi sau tải lại.
+let cached = null; // { key, promise }
+
+export function getLiquidityLevels() {
+  const nowSec = Date.now() / 1000;
+  const key = dayStart(Math.floor(nowSec)); // phải là giây nguyên, không thì khoá đổi mỗi lần gọi
+  if (cached?.key !== key) {
+    const entry = { key, promise: fetchLiquidityLevels(nowSec) };
+    cached = entry;
+    entry.promise.catch(() => {
+      if (cached === entry) cached = null;
+    });
+  }
+  return cached.promise;
 }
 
 const code = (v) => (v === null || v === undefined ? '-' : `<code>${v}</code>`);

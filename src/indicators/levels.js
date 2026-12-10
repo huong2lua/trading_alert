@@ -14,8 +14,9 @@ import { round } from '../utils.js';
 const HOUR = 3600; // giây
 const NONE = { pdh: null, pdl: null, nyh: null, nyl: null };
 
-// Mốc 17:00 NY mở phiên D1 chứa thời điểm sec (Unix giây)
-function dayStart(sec) {
+// Mốc 17:00 NY mở phiên D1 chứa thời điểm sec (Unix giây, số nguyên: giây lẻ thì kết quả cũng lẻ theo).
+// /liq (src/liquidity.js) dùng làm khoá cache theo phiên
+export function dayStart(sec) {
   const p = zonedParts(sec * 1000, NY_TZ);
   return sec - ((p.hour - MARKET_CLOSE_HOUR_NY + 24) % 24) * HOUR - p.minute * 60 - p.second;
 }
