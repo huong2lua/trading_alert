@@ -5,11 +5,13 @@ import { startBot } from './bot.js';
 import { startCalendar } from './calendar/scheduler.js';
 import { startBridge } from './bridge/tcp.js';
 import { startRange } from './range/scheduler.js';
+import { startWeb } from './web/server.js';
 
 startBot(); // nhận lệnh /today, /week
 startCalendar(); // bản tin 7h + báo trước 30 phút
 startRange(); // biên độ ngày: báo cáo 7h T2–T6 + cảnh báo P50/P90
 startBridge(); // TCP cho EA MT5 nhận lệnh từ bot
+startWeb(); // web vào lệnh: feed M15 + ô lệnh như chat bot (cần WEB_PASSWORD)
 
 // Lỗi liên tục (phiên không nhận được dữ liệu: sai đăng nhập, bị chặn...) => giãn dần thời gian thử lại
 let delay = RECONNECT_DELAY_MS;

@@ -1,92 +1,43 @@
 import { bot } from './outputs/telegram.js';
-import { getFFEvents } from './calendar/store.js';
-import { todayMessage, weekMessage, esc, hhmm } from './calendar/format.js';
-import { TELEGRAM_OWNER_ID, BRIDGE_SYMBOLS, TRADE_MAX_AGE_SEC } from './config.js';
-import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
-import { broadcast, listClients, log } from './bridge/tcp.js';
-import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
-import { getTpR, setTpR, getExpMin, setExpMin } from './settings.js';
-import { rangeNow } from './range/scheduler.js';
+import { hhmm } from './calendar/format.js';
+import { TELEGRAM_OWNER_ID, TRADE_MAX_AGE_SEC } from './config.js';
+import { parseCommand, describe } from './bridge/command.js';
+import { HELP, INFO, SETTINGS, eaText, settingReply, sendTrade, invalidReply } from './commands.js';
 
+// Câu trả lời của các lệnh nằm ở src/commands.js (dùng chung với web vào lệnh); file này chỉ nối chúng vào Telegram
 const HTML = { parse_mode: 'HTML' };
 
 // Lệnh tải dữ liệu (có thể mất 15–30 s): chạy nền, KHÔNG await. grammY xử lý update tuần tự,
 // await ở đây thì lệnh trade gửi ngay sau đó phải chờ lệnh này xong.
-const slow = (logPrefix, build, failText) => (ctx) => {
+const slow = ({ run, logPrefix, fail }) => (ctx) => {
   (async () => {
     try {
-      await ctx.reply(await build(), HTML);
+      await ctx.reply(await run(), HTML);
     } catch (err) {
       console.error(logPrefix, err.message);
-      if (failText) await ctx.reply(failText).catch(() => {});
+      if (fail) await ctx.reply(fail).catch(() => {});
     }
   })();
 };
 
-const FF_FAIL = 'Chưa lấy được lịch ForexFactory, thử lại sau vài phút nhé.';
-bot.command('today', slow('Lệnh bot lỗi:', async () => todayMessage(await getFFEvents()), FF_FAIL));
-bot.command('week', slow('Lệnh bot lỗi:', async () => weekMessage(await getFFEvents()), FF_FAIL));
-
-// High/Low hôm qua, phiên NY hôm qua, tuần trước (bấm số để copy)
-bot.command('liq', slow('Lệnh /liq lỗi:', async () => formatLiqMessage(await getLiquidityLevels()), 'Chưa lấy được dữ liệu TradingView, thử lại sau nhé.'));
-
-// Biên độ ngày dự kiến của vàng (P25–P90, mốc Đỉnh/Đáy); rangeNow không throw
-bot.command('range', slow('Lệnh /range lỗi:', rangeNow));
+// /today, /week: tin USD đỏ · /liq: level thanh khoản · /range: biên độ ngày dự kiến
+for (const [name, info] of Object.entries(INFO)) bot.command(name, slow(info));
 
 // ===== Bridge MT5: chỉ chủ bot, chỉ chat riêng =====
 const isOwner = (ctx) => ctx.chat?.type === 'private' && TELEGRAM_OWNER_ID && ctx.from?.id === TELEGRAM_OWNER_ID;
 
-const HELP = [
-  'Cú pháp lệnh gửi EA:',
-  '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25</code>',
-  '<code>SELL 4155.45-4156.5 SL 4161.65 TP 4143.05 R25</code> (2 entry, chia đôi R)',
-  '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60</code> (LIMIT hết hạn sau 60 phút, EXP0 = GTC; không ghi = mặc định /exp)',
-  '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
-  '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
-  `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
-  'Gửi riêng 1 MT5: thêm <code>@id</code> cuối lệnh, vd <code>BUY 4146 SL 4140 R25 @B</code> (id = EA_ID hoặc số tài khoản, không ghi = mọi EA)',
-  '/ea: xem EA đang kết nối · /exp: xem/đổi expired lệnh',
-].join('\n');
-
 bot.command('ea', async (ctx) => {
   if (!isOwner(ctx)) return;
-  const list = listClients();
-  await ctx.reply(list.length ? `🖥 EA đang kết nối:\n${list.map((s) => `• ${esc(s)}`).join('\n')}` : 'Không có EA nào đang kết nối.', HTML);
+  await ctx.reply(eaText(), HTML);
 });
 
-// Cài đặt chủ bot đổi được (ở chat nào cũng được): /lệnh = xem, /lệnh <giá trị> = đổi
-function settingCommand(name, { parse, get, set, show, changed }) {
+// Cài đặt chủ bot đổi được (ở chat nào cũng được): /tpr, /exp = xem; /tpr 2.5, /exp 90 = đổi
+for (const name of Object.keys(SETTINGS)) {
   bot.command(name, async (ctx) => {
     if (!TELEGRAM_OWNER_ID || ctx.from?.id !== TELEGRAM_OWNER_ID) return;
-    const arg = String(ctx.match ?? '').trim();
-    try {
-      if (!arg) return void (await ctx.reply(show(get()), HTML));
-      const old = get();
-      await ctx.reply(changed(old, set(parse(arg))), HTML);
-    } catch (err) {
-      await ctx.reply(`⚠️ ${esc(err.message)}`, HTML).catch(() => {});
-    }
+    await ctx.reply(settingReply(name, ctx.match), HTML).catch((err) => console.error(`Lệnh /${name} lỗi:`, err.message));
   });
 }
-
-// /tpr: xem TP_R; /tpr 2.5: đổi TP_R
-settingCommand('tpr', {
-  parse: (arg) => Number(arg.replace(',', '.')),
-  get: getTpR,
-  set: setTpR,
-  show: (v) => `🎯 TP_R hiện tại: <code>${v}</code>\nĐổi: <code>/tpr 2.5</code>`,
-  changed: (old, v) => `✅ Đã đổi TP_R: ${old} ➜ <b>${v}</b>`,
-});
-
-// /exp: xem thời hạn LIMIT mặc định; /exp 90: đổi; /exp 0: GTC
-const expText = (v) => (v > 0 ? `${v} phút` : 'GTC (không hết hạn)');
-settingCommand('exp', {
-  parse: (arg) => (/^\d+$/.test(arg) ? Number(arg) : NaN),
-  get: getExpMin,
-  set: setExpMin,
-  show: (v) => `⏳ Thời hạn LIMIT mặc định: <code>${expText(v)}</code>\nĐổi: <code>/exp 90</code> · GTC: <code>/exp 0</code>`,
-  changed: (old, v) => `✅ Đã đổi thời hạn LIMIT mặc định: ${expText(old)} ➜ <b>${expText(v)}</b>`,
-});
 
 // Đăng ký sau các command để /today, /week, /ea không bị nuốt
 bot.on('message:text', async (ctx) => {
@@ -98,7 +49,7 @@ bot.on('message:text', async (ctx) => {
   try {
     const cmd = parseCommand(text);
     if (!cmd) return void (await ctx.reply(HELP, HTML));
-    if (cmd.error) return void (await ctx.reply(`⚠️ ${esc(cmd.error)}\nLệnh KHÔNG được gửi.`, HTML));
+    if (cmd.error) return void (await ctx.reply(invalidReply(cmd.error), HTML));
 
     // Telegram giữ tin tới 24 giờ: bot vừa khởi động lại thì không bắn lệnh gửi từ lúc bot còn tắt
     const age = Math.floor(Date.now() / 1000) - ctx.message.date;
@@ -108,23 +59,8 @@ bot.on('message:text', async (ctx) => {
       return void (await ctx.reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi EA.`, { ...HTML, ...replyTo }));
     }
 
-    const lines = toEaLines(cmd);
-    const sent = broadcast(lines, cmd.target ?? null);
-    log(`${describe(cmd)} -> ${sent} EA`, JSON.stringify(lines));
-
-    await ctx.reply(
-      sent > 0
-        ? `✅ ${esc(describe(cmd))} → ${sent} EA`
-        : cmd.target
-          ? `Không có EA nào có id <b>@${esc(cmd.target)}</b> đang kết nối.`
-          : 'Không có EA nào đang kết nối.',
-      {
-        ...HTML,
-        ...replyTo,
-        // lệnh vào: kèm nút copy entry / TP / mức R / SL (hiện cả khi 0 EA để vào tay)
-        reply_markup: cmd.kind === 'order' ? orderKeyboard(cmd) : undefined,
-      },
-    );
+    const { html, keyboard } = sendTrade(cmd, 'tg');
+    await ctx.reply(html, { ...HTML, ...replyTo, reply_markup: keyboard });
   } catch (err) {
     console.error('Lệnh trade lỗi:', err.message);
   }

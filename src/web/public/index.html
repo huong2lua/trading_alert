@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1116">
+  <title>XAUUSD · Vào lệnh</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-box">
+      <h1>Vào lệnh XAUUSD</h1>
+      <input id="password" type="password" autocomplete="current-password" placeholder="Mật khẩu" required>
+      <button type="submit">Đăng nhập</button>
+      <p id="login-error" class="login-error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="app" class="app" hidden>
+    <header class="top">
+      <span id="conn" class="dot" title="Đang kết nối…"></span>
+      <strong class="title">XAUUSD M15</strong>
+      <button id="ea" class="chip" type="button" title="Bấm để xem EA đang kết nối">EA –</button>
+      <span id="settings" class="muted"></span>
+      <button id="logout" class="link" type="button">Đăng xuất</button>
+    </header>
+
+    <section class="feed-col">
+      <nav class="tabs">
+        <button class="tab active" type="button" data-tab="all">Tất cả <span class="badge" hidden></span></button>
+        <button class="tab" type="button" data-tab="star">Tín hiệu ⭐ <span class="badge" hidden></span></button>
+      </nav>
+      <div id="feed" class="feed">
+        <p id="empty" class="empty">Chưa có tin nào trong 2 ngày qua.</p>
+      </div>
+    </section>
+
+    <aside class="cmd-col">
+      <div id="replies" class="replies" hidden></div>
+      <div class="quick">
+        <select id="pair" title="Cặp cho nút BE / CANCEL / CLOSE"></select>
+        <button type="button" data-quick="BE">BE</button>
+        <button type="button" data-quick="CANCEL" data-confirm>CANCEL</button>
+        <button type="button" class="danger" data-quick="CLOSE" data-confirm>CLOSE</button>
+        <button type="button" class="danger" data-quick="CLOSE BUY" data-confirm>CLOSE BUY</button>
+        <button type="button" class="danger" data-quick="CLOSE SELL" data-confirm>CLOSE SELL</button>
+      </div>
+      <form id="cmd-form" class="cmd">
+        <input id="cmd" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="send"
+          placeholder="BUY 4152 SL 4146 TP 4164 R25 · /liq">
+        <button id="send" type="submit">Gửi</button>
+      </form>
+    </aside>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+</body>
+</html>

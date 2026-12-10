@@ -72,3 +72,10 @@ export const BRIDGE_SYMBOLS = {
   NZDUSD: { aliases: ['NU'], digits: 5, beOffset: 0.0001 },
 };
 export const BRIDGE_DEFAULT_SYMBOL = 'XAUUSD';
+// ===== Web vào lệnh (src/web/): feed M15 + ô lệnh như chat bot, chạy song song Telegram =====
+export const WEB_PASSWORD = process.env.WEB_PASSWORD || null; // thiếu => không bật web
+export const WEB_HOST = process.env.WEB_HOST || '0.0.0.0';
+export const WEB_PORT = Number(process.env.WEB_PORT) || 3003;
+export const WEB_HISTORY_HOURS = 48; // giữ log M15 tối đa 2 ngày (data/web-history.json)
+export const WEB_HISTORY_MAX = 500; // trần số tin giữ lại (M15: 192 tin/2 ngày, M1 thì 2880 tin/ngày)
+export const WEB_SESSION_DAYS = 7; // đăng nhập web giữ được bao lâu

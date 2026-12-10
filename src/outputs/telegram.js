@@ -67,9 +67,9 @@ const CLOSE_SIDE = { above: 'đóng trên', below: 'đóng dưới', at: 'đóng
 const levelLines = (r) =>
   touchedLevels(r).map((t) => `Chạm ${t.names.join('/')} <code>${t.level}</code>: ${CLOSE_SIDE[t.side]}`);
 
-// Tag giờ gửi tin (giờ VN), vd #T0715 #D09122026
-function timeTags() {
-  const p = zonedParts(Date.now(), VN_TZ);
+// Tag giờ gửi tin (giờ VN), vd #T0715 #D09122026. ms: mốc gửi, mặc định bây giờ (tin bù của web truyền mốc cũ)
+function timeTags(ms = Date.now()) {
+  const p = zonedParts(ms, VN_TZ);
   return `#T${pad2(p.hour)}${pad2(p.minute)} #D${pad2(p.day)}${pad2(p.month)}${p.year}`;
 }
 
@@ -86,10 +86,11 @@ const LABEL_COPY = {
 
 // Dòng cuối: độ lớn nến vừa đóng (High − Low) theo ATR, ATR (làm tròn 1 chữ số chỉ để hiển thị) và tag giờ gửi
 const fixed1 = (v) => (Number.isFinite(v) ? v.toFixed(1) : '–');
-const candleLine = (r) => `🕯️${fixed1(r.rangeATR2)}x_ATR(${fixed1(r.atr)}) ${timeTags()}`;
+const candleLine = (r, at) => `🕯️${fixed1(r.rangeATR2)}x_ATR(${fixed1(r.atr)}) ${timeTags(at)}`;
 
-// Dòng đầu: "N️⃣⭐️ " (N = số tín hiệu, không có tín hiệu thì bỏ) + "tín hiệu | trạng thái"
-export function formatMessage0(r, { mode = 'color' } = {}) {
+// Dòng đầu: "N️⃣⭐️ " (N = số tín hiệu, không có tín hiệu thì bỏ) + "tín hiệu | trạng thái".
+// at: mốc gửi (Unix ms) cho tag #T/#D, bỏ trống = bây giờ
+export function formatMessage0(r, { mode = 'color', at } = {}) {
   const n = signalCount(r, mode);
   return [
     `${n > 0 ? `${keycap(n)}⭐️ ` : ''}${statusText(r, mode)}`,
@@ -97,7 +98,7 @@ export function formatMessage0(r, { mode = 'color' } = {}) {
     rsiLine(r),
     ...levelLines(r),
     '',
-    candleLine(r),
+    candleLine(r, at),
   ]
     .filter((line) => line !== null) // giữ dòng trống '' làm ngăn cách
     .join('\n');
