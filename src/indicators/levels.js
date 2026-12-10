@@ -9,7 +9,7 @@ import { round } from '../utils.js';
 // nến cuối T6 tới CN mới được báo, cả hai vẫn so với phiên trước của chính chúng.
 // Qua cuối tuần, ngày nghỉ: phiên trước là phiên gần nhất có nến.
 // Không phiên vàng nào chứa lúc đổi giờ DST (2h sáng CN, thị trường đóng) => trong 1 phiên tính giờ NY bằng cộng trừ,
-// mỗi lần gọi chỉ cần 2 lần zonedParts (advisor phát lại hàm này cho từng nến lịch sử).
+// mỗi lần gọi chỉ cần 2 lần zonedParts.
 // =====================
 const HOUR = 3600; // giây
 const NONE = { pdh: null, pdl: null, nyh: null, nyl: null };

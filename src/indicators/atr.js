@@ -20,22 +20,6 @@ export function calcATR(candles, len = 14) {
   return atr;
 }
 
-// Chuỗi ATR theo từng nến, cùng công thức với calcATR: out[i] = calcATR(candles.slice(0, i + 1)), null khi chưa đủ len + 1 nến
-export function atrSeries(candles, len = 14) {
-  const out = new Array(candles.length).fill(null);
-  let atr = 0;
-  for (let i = 1; i < candles.length; i++) {
-    const { high, low } = candles[i];
-    const prevClose = candles[i - 1].close;
-    const tr = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
-    if (i > len) atr = (atr * (len - 1) + tr) / len;
-    else if (i < len) atr += tr;
-    else atr = (atr + tr) / len;
-    if (i >= len) out[i] = atr;
-  }
-  return out;
-}
-
 export function calcLevels(close, atrValue) {
   const out = {};
   LEVELS.forEach((m, i) => {

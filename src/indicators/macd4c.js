@@ -2,8 +2,7 @@ import { MACD_FAST, MACD_SLOW } from '../config.js';
 import { round } from '../utils.js';
 
 // EMA seed bằng SMA, giống ta.ema của Pine. Trả về mảng cùng độ dài, null khi chưa đủ dữ liệu
-// (src/advisor/trend.js dùng lại cho EMA D1)
-export function ema(values, len) {
+function ema(values, len) {
   const out = new Array(values.length).fill(null);
   if (values.length < len) return out;
   const k = 2 / (len + 1);

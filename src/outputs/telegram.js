@@ -59,7 +59,7 @@ function timeTags() {
   return `#T${pad2(p.hour)}${pad2(p.minute)} #D${pad2(p.day)}${pad2(p.month)}${p.year}`;
 }
 
-// ===== Mục đề xuất (src/advisor) và 6 nút copy (lệnh dựng ở src/orders.js) =====
+// ===== Bàn phím: hàng nhãn và 6 nút copy (lệnh dựng ở src/orders.js) =====
 const SIDE_ICON = { BUY: '🟢', SELL: '🔴' }; // chấm trên nút giá
 const OPT_NAME = { C: 'Close', G: 'Good', D: 'Deep' };
 // 6 mức close ∓ m·ATR (indicators/atr.js) cho 1 chiều, đúng dạng dòng thông số cuối tin cũ: "buy: … - … - …"
@@ -70,48 +70,18 @@ const LABEL_COPY = {
   G: (r) => `${levelLine(r, 'buy', 'lower')}\n${levelLine(r, 'sell', 'upper')}`, // 6 mức ATR 2 chiều, 2 dòng (~140 ký tự, Telegram cho tối đa 256)
   D: (r) => `High: ${r.high}, Low: ${r.low}`,
 };
-const WAIT_REASON = { X: 'MACD ngược xu hướng D1', N: 'D1 đi ngang' }; // nhóm của chiều MACD, xem advisor/advice.js
-
-const signed = (x) => {
-  const v = Number(x.toFixed(2));
-  return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(2);
-};
-
-// Mục ĐỀ XUẤT, chỉ có chữ, không emoji (advice từ getAdvice trong src/advisor/index.js); không có advice => bỏ cả mục
-function adviceLines(a, r) {
-  if (!a) return [];
-  const L = [];
-  if (a.pick) {
-    const { side, opt } = a.pick;
-    const entry = orderPlans(r, getTpR())[side][opt].entries[0]; // cùng entry với nút copy
-    L.push(`<b>ĐỀ XUẤT: ${side} ${OPT_NAME[opt]}</b> <code>${entry}</code>`);
-  } else if (WAIT_REASON[a.group]) L.push(`<b>ĐỀ XUẤT: CHỜ</b> – ${WAIT_REASON[a.group]}`);
-  else L.push('<b>ĐỀ XUẤT:</b> chưa đủ dữ liệu (D1/MACD)');
-
-  // EV trên lịch sử của 3 nút trong đúng nhóm hiện tại (xem src/advisor/README.md),
-  // thứ tự Close / Good / Deep = thứ tự 3 cột nút
-  const g = a.groupStats;
-  if (g?.days > 0) {
-    const ev = (o) => (Number.isFinite(g[o]?.ev) ? `${signed(g[o].ev)}R` : '–');
-    L.push(`${g.days} phiên: ${OPTIONS.map(ev).join(' / ')}`);
-  }
-  return L;
-}
 
 // ATR và độ lớn nến vừa đóng (High − Low) tính theo ATR
 const candleLine = (r) => `Nến: ${r.rangeATR2 ?? '–'} x.ATR(${r.atr})`;
 
-// advice: kết quả getAdvice (src/advisor/index.js), null => không có mục đề xuất
-export function formatMessage0(r, { mode = 'color', advice = null } = {}) {
+export function formatMessage0(r, { mode = 'color' } = {}) {
   const [status, detail] = headerParts(r, mode);
-  const adv = adviceLines(advice, r);
   return [
     `${timeTags()} ${status}`,
     detail,
     cisdLine(r),
     ...levelLines(r),
     '',
-    ...adv,
     candleLine(r),
   ]
     .filter((line) => line !== null) // giữ dòng trống '' làm ngăn cách

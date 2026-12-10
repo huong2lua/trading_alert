@@ -6,8 +6,7 @@ export const OPTIONS = ['C', 'G', 'D'];
 export const SIDES = ['BUY', 'SELL'];
 
 /**
- * Lệnh của 6 nút copy cho nến vừa đóng r (kết quả analyzeClosedCandle). Dùng chung cho nút copy
- * (outputs/telegram.js) và mô phỏng lịch sử (src/advisor), nên hai bên luôn khớp nhau.
+ * Lệnh của 6 nút copy cho nến vừa đóng r (kết quả analyzeClosedCandle), dùng cho nút copy (outputs/telegram.js).
  * Đọc các key lower…/upper… của calcLevels (indicators/atr.js) theo tên.
  * - Close: entry = giá đóng cửa. Good: entry = close ∓ 0.382 ATR. SL = close ∓ 1 ATR hoặc Low/High nến, lấy mức xa hơn.
  * - Deep: 2 entry close ∓ 0.786 ATR và ∓ 1 ATR, SL ∓ 2 ATR (R chia đôi khi gửi EA).
