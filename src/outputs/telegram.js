@@ -33,7 +33,7 @@ const signalCount = (r, mode) => [stateChanged(r, mode), r.cisd, r.rsiFan].filte
 const keycap = (n) => `${n}\uFE0F\u20E3`; // 2 => 2️⃣
 
 // Dòng đầu tin sau phần sao: "tín hiệu | trạng thái"
-// color: giữ => "🔴 SELL | Mua yếu", đổi => "🔴 SELL | Mua mạnh ➜ <b>Mua yếu</b>"
+// color: giữ => "🔴 SELL | Mua yếu – nến thứ 3" (số nến liên tiếp cùng màu), đổi => "🔴 SELL | Mua mạnh ➜ <b>Mua yếu</b>"
 function statusText(r, mode) {
   const signal = label(SIGNAL_LABEL, r.macdSignal);
   const state = label(STATE_LABEL, r.macdState);
@@ -42,7 +42,9 @@ function statusText(r, mode) {
       ? `<b>${signal}</b> | đổi từ ${label(SIGNAL_LABEL, r.macdPrevSignal)} · ${state}`
       : `${signal} | nến thứ ${r.signalStreak} · ${state}`;
   }
-  return r.macdChanged ? `${signal} | ${label(STATE_LABEL, r.macdPrevState)} ➜ <b>${state}</b>` : `${signal} | ${state}`;
+  return r.macdChanged
+    ? `${signal} | ${label(STATE_LABEL, r.macdPrevState)} ➜ <b>${state}</b>`
+    : `${signal} | ${state} – nến thứ ${r.colorStreak}`;
 }
 
 // Các dòng giữa tin (CISD, RSI, chạm mức) không có emoji, chỉ dòng đầu và dòng 🕯️ cuối có
