@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { fetchFFHigh } from './api.js';
+import { readJson, writeJson } from '../storage.js';
 
 const CACHE_FILE = path.resolve('data/ff-cache.json');
 const MIN_AGE_MS = 65 * 60_000; // FF chỉ cập nhật 1 lần/giờ, dư 5 phút cho an toàn
@@ -13,22 +13,15 @@ let lastError = null;
 let inflight = null;
 
 function readCache() {
-  try {
-    const c = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
-    if (Array.isArray(c.events)) events = c.events;
-    if (Number.isFinite(c.nextFetchAt)) nextFetchAt = c.nextFetchAt;
-  } catch {
-    // chưa có cache
-  }
+  const c = readJson(CACHE_FILE); // chưa có cache hoặc cache hỏng => null
+  if (Array.isArray(c?.events)) events = c.events;
+  if (Number.isFinite(c?.nextFetchAt)) nextFetchAt = c.nextFetchAt;
 }
 
-// ghi ra file tạm rồi rename để file không bị hỏng nếu process chết giữa chừng
+// writeJson ghi ra file tạm rồi rename => file không bị hỏng nếu process chết giữa chừng
 function writeCache() {
   try {
-    fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
-    const tmp = `${CACHE_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ events, nextFetchAt }));
-    fs.renameSync(tmp, CACHE_FILE);
+    writeJson(CACHE_FILE, { events, nextFetchAt });
   } catch (err) {
     console.error('Không ghi được cache lịch:', err.message);
   }

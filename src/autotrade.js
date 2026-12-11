@@ -1,5 +1,3 @@
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
 import {
   TIMEFRAME,
   TELEGRAM_OWNER_ID,
@@ -16,11 +14,12 @@ import { broadcast, countClients, log } from './bridge/tcp.js';
 import { sendTelegram } from './outputs/telegram.js';
 import { esc, hhmm, ddmm } from './calendar/format.js';
 import { round } from './utils.js';
+import { readJson, writeJson } from './storage.js';
 
 // =====================
 // Hẹn tự vào lệnh khi nến vừa đóng tạo CISD (lệnh /cisd, chỉ chủ bot, chat riêng).
 // Mỗi chiều 1 hẹn: BUY chờ CISD tăng, SELL chờ CISD giảm. Bắn 1 lần rồi tự hủy; chưa có tín hiệu thì hết hạn sau
-// ARM_DEFAULT_HOURS giờ (ghi đè được, vd 4h). Có mức giá thì chỉ vào lệnh sau khi giá đã chạm mức đó kể từ lúc hẹn.
+// ARM_DEFAULT_HOURS giờ (ghi đè được, vd 2h). Có mức giá thì chỉ vào lệnh sau khi giá đã chạm mức đó kể từ lúc hẹn.
 // Lệnh gửi EA dựng y như nút copy dưới tin M15 (orderPlans/orderText) rồi qua parseCommand như lệnh gõ tay.
 // Lưu data/autotrade.json để khởi động lại không mất hẹn.
 // =====================
@@ -56,8 +55,7 @@ const notify = (text, { replyMarkup, silent = false } = {}) => {
 
 function save() {
   try {
-    mkdirSync(dirname(FILE), { recursive: true });
-    writeFileSync(FILE, JSON.stringify(arms, null, 2));
+    writeJson(FILE, arms, 2);
   } catch (err) {
     console.error('[CISD] Không ghi được', FILE, err.message);
   }
@@ -84,7 +82,7 @@ function expire(side, arm) {
 }
 
 /**
- * Phần sau "/cisd": "buy g d R20 EXP60 4h 4120 @B" (không phân biệt hoa/thường, thứ tự tùy ý sau chiều).
+ * Phần sau "/cisd": "buy g d R20 EXP60 2h 4120 @B" (không phân biệt hoa/thường, thứ tự tùy ý sau chiều).
  * Trả { side, opts, risk, exp, target, level, hours } hoặc { error }. Hàm thuần.
  */
 export function parseArm(raw) {
@@ -236,7 +234,7 @@ const USAGE = [
   '<code>/cisd buy g</code>: CISD tăng kế tiếp ➜ BUY Good',
   '<code>/cisd buy g d</code>: 2 kiểu cùng lúc, mỗi kiểu 1 R',
   '<code>/cisd buy g 4120</code>: chỉ vào sau khi giá đã xuống chạm 4120 (SELL: lên chạm)',
-  `<code>/cisd sell c R20 EXP60 4h @B</code>: R, hết hạn LIMIT, hẹn 4 giờ (mặc định ${ARM_DEFAULT_HOURS}h), chỉ EA @B`,
+  `<code>/cisd sell c R20 EXP60 2h @B</code>: R, hết hạn LIMIT, hẹn 2 giờ (mặc định ${ARM_DEFAULT_HOURS}h), chỉ EA @B`,
   '<code>/cisd off</code> · <code>/cisd off buy</code>: hủy hẹn',
 ].join('\n');
 
@@ -338,8 +336,10 @@ const validArm = (a, side) =>
   typeof a.reached === 'boolean' &&
   Number.isFinite(a.until);
 
+// Chưa có file hoặc file hỏng => readJson trả null => không có hẹn.
+// try: dữ liệu lạ (sửa tay) không được làm sập process lúc khởi động
 try {
-  const saved = JSON.parse(readFileSync(FILE, 'utf8'));
+  const saved = readJson(FILE) ?? {};
   let dropped = false;
   for (const side of SIDES) {
     const a = saved[side];
@@ -357,6 +357,6 @@ try {
     }
   }
   if (dropped) save();
-} catch {
-  // chưa có file hoặc file hỏng => không có hẹn
+} catch (err) {
+  console.error(`[CISD] Bỏ hẹn đã lưu trong ${FILE}:`, err.message);
 }

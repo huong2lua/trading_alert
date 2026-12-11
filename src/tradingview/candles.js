@@ -16,7 +16,9 @@ function parseQuery(query) {
   return { symbol, count, timeoutMs, timeframe: q.timeframe ?? 'D', credentials: q.credentials };
 }
 
-const openMarket = (chart, q) => chart.setMarket(q.symbol, { timeframe: q.timeframe, count: Math.min(q.count, MAX_CHUNK) });
+// maxBars: chỉ watchCandles truyền (giữ `count` nến mới nhất). Tải 1 lần thì không giới hạn vì fetchMore nới quá count
+const openMarket = (chart, q, maxBars) =>
+  chart.setMarket(q.symbol, { timeframe: q.timeframe, count: Math.min(q.count, MAX_CHUNK), maxBars });
 
 /**
  * Gọi onDone(info) khi đã tải xong lịch sử. deep = true: sau mỗi đợt server gửi xong mà chưa đủ
@@ -181,10 +183,9 @@ export function watchCandles(query, { onData, onError } = {}) {
       client.on('close', () => fail(new TradingViewError('DISCONNECTED', `Mất kết nối khi ${label}`))),
     );
 
-    // Nến trong chart đã đóng băng sẵn => chỉ cần cắt + đóng băng mảng, không copy từng nến
+    // Chart chỉ giữ `count` nến mới nhất (maxBars) và nến đã đóng băng sẵn => chỉ cần đóng băng bản sao mảng
     const publish = () => {
-      const all = chart.candles;
-      latest = Object.freeze(all.length > q.count ? all.slice(-q.count) : all);
+      latest = Object.freeze(chart.candles);
       try {
         onData(latest);
       } catch (err) {
@@ -205,7 +206,7 @@ export function watchCandles(query, { onData, onError } = {}) {
         publish();
         resolve(watcher);
       });
-      openMarket(chart, q);
+      openMarket(chart, q, q.count);
     } catch (err) {
       fail(err);
     }

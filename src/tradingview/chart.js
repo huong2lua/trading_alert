@@ -14,6 +14,7 @@ export class ChartSession extends Emitter {
   id = createSessionId('cs');
   client;
   #bars = []; // nến đã đóng băng (Object.freeze), cũ -> mới
+  #maxBars = Infinity; // setMarket({ maxBars }): chỉ giữ chừng ấy nến mới nhất
   #marketSet = false;
   #deleted = false;
 
@@ -41,12 +42,20 @@ export class ChartSession extends Emitter {
     return this.#bars.length;
   }
 
-  /** Tải mã, gọi 1 lần cho mỗi chart, vd setMarket('OANDA:XAUUSD', { timeframe: '15', count: 300 }) (timeframe: '1', '15', '60', 'D', 'W'...) */
-  setMarket(symbol, { timeframe = 'D', count = 100 } = {}) {
+  /**
+   * Tải mã, gọi 1 lần cho mỗi chart, vd setMarket('OANDA:XAUUSD', { timeframe: '15', count: 300 }) (timeframe: '1', '15', '60', 'D', 'W'...).
+   * maxBars (tùy chọn): chỉ giữ chừng ấy nến mới nhất, nến cũ hơn bị bỏ sau mỗi gói tin => chart chạy nhiều tuần không phình mảng.
+   * Không dùng chung với fetchMore (nến cũ vừa xin thêm sẽ bị cắt ngay).
+   */
+  setMarket(symbol, { timeframe = 'D', count = 100, maxBars = Infinity } = {}) {
     this.#assertAlive();
     if (!symbol) throw new TradingViewError('INVALID_ARGUMENT', 'Thiếu symbol');
+    if (maxBars !== Infinity && !(Number.isInteger(maxBars) && maxBars > 0)) {
+      throw new TradingViewError('INVALID_ARGUMENT', 'maxBars phải là số nguyên dương');
+    }
     if (this.#marketSet) throw new TradingViewError('INVALID_STATE', 'setMarket chỉ gọi 1 lần cho mỗi chart');
     this.#marketSet = true;
+    this.#maxBars = maxBars;
     this.client.send('resolve_symbol', [this.id, 'ser_1', `=${JSON.stringify({ symbol, adjustment: 'splits' })}`]);
     this.client.send('create_series', [this.id, '$prices', 's1', 'ser_1', timeframe, count]);
   }
@@ -130,5 +139,8 @@ export class ChartSession extends Emitter {
     }
     // Map giữ bản ghi sau cùng của mỗi time
     if (unsorted) this.#bars = [...new Map(bars.map((b) => [b.time, b])).values()].sort((a, b) => a.time - b.time);
+    // maxBars: bỏ nến cũ nhất, giữ đúng cửa sổ mới nhất như lúc vừa kết nối tải về
+    const extra = this.#bars.length - this.#maxBars;
+    if (extra > 0) this.#bars.splice(0, extra);
   }
 }

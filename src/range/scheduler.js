@@ -3,10 +3,10 @@
 //
 // .env (tùy chọn): RANGE_CHAT_ID (mặc định TELEGRAM_CHAT_ID), RANGE_REPORT_TIME (mặc định 07:00, "off" = tắt),
 //                  RANGE_ALERTS (mặc định 50,90; để trống = tắt cảnh báo)
-import fs from 'node:fs';
 import path from 'node:path';
 import { TELEGRAM_CHAT_ID } from '../config.js';
 import { sendTelegram } from '../outputs/telegram.js';
+import { readJson, writeJson } from '../storage.js';
 import { VN_TZ, dateKey, zonedParts } from '../time.js';
 import { createRangeService, rangeReport } from './index.js';
 import { reportText } from './message.js';
@@ -28,18 +28,11 @@ const send = async (text) => Boolean(await sendTelegram(text, { chatId: CHAT_ID 
 /* ---------------- Báo cáo buổi sáng (chống gửi trùng kể cả khi khởi động lại) ---------------- */
 
 // Ngày đã gửi báo cáo: đọc file 1 lần lúc khởi động, sau đó giữ trong bộ nhớ (tick 20 giây/lần không đọc đĩa)
-let lastReport = (() => {
-  try {
-    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).lastReport || '';
-  } catch {
-    return '';
-  }
-})();
+let lastReport = readJson(STATE_FILE)?.lastReport || '';
 const writeLastReport = (key) => {
   lastReport = key;
   try {
-    fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-    fs.writeFileSync(STATE_FILE, JSON.stringify({ lastReport: key }));
+    writeJson(STATE_FILE, { lastReport: key });
   } catch (err) {
     console.error('[range] Không ghi được', STATE_FILE, err.message);
   }

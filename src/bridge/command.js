@@ -125,14 +125,26 @@ function parseOrder(side, text) {
   return { kind: 'order', side, entries, sl, tp, risk, exp: exp === null ? null : normExp(exp) };
 }
 
-// Mỗi phần tử là một dòng JSON phẳng gửi EA
-export function toEaLines(cmd, id = Date.now().toString(36)) {
+// Id lệnh gửi EA (EA chỉ dùng để ghi log): thời điểm gửi (ms, hệ 36), thêm ".N" khi nhiều lệnh cùng 1 ms
+// (/cisd buy g d bắn 2 kiểu liền nhau) để không trùng id
+let idMs = 0;
+let idSeq = 0;
+function newOrderId() {
+  const ms = Date.now();
+  idSeq = ms === idMs ? idSeq + 1 : 0;
+  idMs = ms;
+  return idSeq ? `${ms.toString(36)}.${idSeq}` : ms.toString(36);
+}
+
+// Mỗi phần tử là một dòng JSON phẳng gửi EA. id: chỉ để test, bỏ trống thì tự tạo
+export function toEaLines(cmd, id) {
   const sym = cmd.sym ?? BRIDGE_DEFAULT_SYMBOL;
   if (cmd.kind === 'order') {
+    const base = id ?? newOrderId();
     const risk = round(cmd.risk / cmd.entries.length, 2);
     const exp = cmd.exp ?? getExpMin(); // không ghi EXP => server điền mặc định
     return cmd.entries.map((entry, i) => ({
-      id: `${id}-${i + 1}`,
+      id: `${base}-${i + 1}`,
       sym,
       type: cmd.side,
       entry,

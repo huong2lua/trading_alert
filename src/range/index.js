@@ -57,7 +57,7 @@ export async function rangeReport(opts = {}) {
 export function createRangeService(opts = {}) {
   const cfg = {
     ...RANGE_DEFAULTS,
-    alertCheckMs: 5000, // kiểm tra cảnh báo tối đa 5 giây/lần
+    alertCheckMs: 5000, // kiểm tra cảnh báo tối đa 5 giây/lần, và chỉ khi High/Low phiên đổi
     staleMs: STALE_TIMEOUT_MS, // quá lâu không có giá mới trong giờ giao dịch => kết nối lại
     watchdogMs: WATCHDOG_TICK_MS,
     reconnectMs: RECONNECT_DELAY_MS,
@@ -68,6 +68,7 @@ export function createRangeService(opts = {}) {
   let running = false;
   let watchdog = null;
   let lastAlertCheck = 0;
+  let checkedBar = null; // nến cuối ở lần kiểm tra cảnh báo gần nhất
   let armed = false; // lần kiểm tra đầu chỉ ghi nhận mức đã vượt, không gửi (tránh gửi lại khi khởi động lại)
   const alerted = new Set();
   const alertCallbacks = [];
@@ -77,11 +78,15 @@ export function createRangeService(opts = {}) {
     bars = candles;
     watchdog?.touch();
     if (bars.length >= MIN_DAYS) while (waiters.length) waiters.shift()();
+    // Biên độ đã chạy chỉ đổi khi nến cuối có High/Low mới hoặc sang nến mới. Tick chỉ đổi Close => bỏ qua,
+    // không tính lại cả mô hình (~0,2 ms) mỗi 5 giây
+    const last = bars.at(-1);
+    if (last && checkedBar && last.time === checkedBar.time && last.high === checkedBar.high && last.low === checkedBar.low) return;
     const now = Date.now();
-    if (now - lastAlertCheck >= cfg.alertCheckMs) {
-      lastAlertCheck = now;
-      checkAlerts(now);
-    }
+    if (now - lastAlertCheck < cfg.alertCheckMs) return; // checkedBar giữ nguyên => tick sau vẫn kiểm tra
+    lastAlertCheck = now;
+    checkedBar = last;
+    checkAlerts(now);
   }
 
   async function loop() {
@@ -119,6 +124,9 @@ export function createRangeService(opts = {}) {
     } catch {
       return;
     }
+    // Chỉ giữ khoá của ngày đang tính, khoá ngày cũ không còn dùng (Set không phình theo ngày)
+    const day = `${st.target.key}@`;
+    for (const k of alerted) if (!k.startsWith(day)) alerted.delete(k);
     const fire = [];
     if (st.today) {
       for (const p of cfg.alertPercentiles) {

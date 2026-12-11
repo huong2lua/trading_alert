@@ -83,7 +83,8 @@ export async function runSession() {
       publish(result);
     });
 
-    chart.setMarket(SYMBOL, { timeframe: TIMEFRAME, count: HISTORY });
+    // maxBars: kết nối sống nhiều tuần vẫn chỉ giữ HISTORY nến => phân tích đúng cửa sổ như lúc vừa kết nối, tốn như nhau
+    chart.setMarket(SYMBOL, { timeframe: TIMEFRAME, count: HISTORY, maxBars: HISTORY });
     await closed;
   } catch (err) {
     console.error('Kết nối thất bại:', err.message);

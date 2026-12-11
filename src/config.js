@@ -55,7 +55,7 @@ export const TP_R = 2; // TP trên nút copy = entry ± TP_R × khoảng cách S
 export const DEFAULT_RISK_USD = 25; // R ghi sẵn trên nút copy
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp
 // ===== Hẹn tự vào lệnh khi có CISD (/cisd, src/autotrade.js) =====
-export const ARM_DEFAULT_HOURS = 4; // hẹn không ghi thời hạn => tự hủy sau 8 giờ
+export const ARM_DEFAULT_HOURS = 4; // hẹn không ghi thời hạn => tự hủy sau 4 giờ
 export const ARM_MAX_HOURS = 8;
 export const ARM_MAX_LAG_SEC = 120; // nến đóng quá lâu mới được báo (nghỉ phiên 17–18h NY, cuối tuần) => không tự vào lệnh
 // ===== /liq: phiên New York (giờ America/New_York, tự theo DST) =====

@@ -1,6 +1,5 @@
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
 import { TP_R, LIMIT_EXPIRY_MINUTES } from './config.js';
+import { readJson, writeJson } from './storage.js';
 
 // Cài đặt đổi được lúc chạy qua Telegram, lưu vào data/settings.json để restart không mất
 const FILE = 'data/settings.json';
@@ -17,17 +16,14 @@ export const normExp = (v) => (v === 1 ? 2 : v);
 // giá trị trong config chỉ là mặc định
 const settings = { tpR: TP_R, expMin: LIMIT_EXPIRY_MINUTES };
 
-try {
-  const saved = JSON.parse(readFileSync(FILE, 'utf8'));
-  if (validTpR(saved.tpR)) settings.tpR = saved.tpR;
-  if (validExp(saved.expMin)) settings.expMin = normExp(saved.expMin);
-} catch {
-  // chưa có file hoặc file hỏng => dùng mặc định
-}
+// chưa có file hoặc file hỏng => dùng mặc định
+const saved = readJson(FILE);
+if (validTpR(saved?.tpR)) settings.tpR = saved.tpR;
+if (validExp(saved?.expMin)) settings.expMin = normExp(saved.expMin);
 
+// lỗi ghi thì throw để /tpr, /exp báo lỗi cho chủ bot
 function save() {
-  mkdirSync(dirname(FILE), { recursive: true });
-  writeFileSync(FILE, JSON.stringify(settings, null, 2));
+  writeJson(FILE, settings, 2);
 }
 
 export const getTpR = () => settings.tpR;
