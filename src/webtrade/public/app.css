@@ -1,0 +1,311 @@
+/* FX Giao dịch: mobile-first, bố cục theo MT5 mobile. Tối mặc định, có giao diện sáng */
+:root,
+[data-theme="dark"] {
+  --bg: #101318;
+  --surface: #171b22;
+  --surface-2: #1f242d;
+  --line: #2a303a;
+  --text: #e8eaed;
+  --muted: #8a919c;
+  --buy: #3b82f6; /* mua, lãi, giá tăng: xanh dương (quy ước MT5) */
+  --sell: #ef4444; /* bán, lỗ, giá giảm: đỏ */
+  --bull: #26a69a; /* nến tăng */
+  --bear: #ef5350; /* nến giảm */
+  --entry: #22c55e; /* đường giá mở của vị thế */
+  --stop: #ef4444; /* đường SL/TP */
+  --warn: #f59e0b;
+  --accent: #3b82f6;
+  --chart-bg: #101318;
+  --chart-grid: #1c2129;
+  --shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+  --bar-h: 48px;
+  --tab-h: 56px;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #f2f3f5;
+  --surface: #ffffff;
+  --surface-2: #f5f6f8;
+  --line: #e2e4e8;
+  --text: #14171c;
+  --muted: #6b7280;
+  --buy: #1d63e0;
+  --sell: #dc2626;
+  --bull: #089981;
+  --bear: #e5484d;
+  --entry: #16a34a;
+  --stop: #dc2626;
+  --warn: #d97706;
+  --accent: #1d63e0;
+  --chart-bg: #ffffff;
+  --chart-grid: #eef0f3;
+  --shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+body {
+  font: 15px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  font-variant-numeric: tabular-nums;
+}
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+.buy, .up, .profit { color: var(--buy); }
+.sell, .down, .loss { color: var(--sell); }
+.small { font-size: 12px; }
+.mono { font-variant-numeric: tabular-nums; }
+.right { text-align: right; }
+.spacer { flex: 1; }
+
+/* ===== Màn chờ + đăng nhập ===== */
+.splash, .login {
+  position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom);
+}
+.splash-logo, .login-logo { width: 64px; height: 64px; border-radius: 16px; background: url("/icons/icon.svg") center / cover no-repeat; }
+.login-box { width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
+.login-box h1 { margin: 0 0 8px; text-align: center; font-size: 22px; }
+.login-logo { align-self: center; }
+
+/* ===== Khung app ===== */
+.app { position: fixed; inset: 0; display: flex; flex-direction: column; }
+.appbar {
+  flex: none; display: flex; align-items: center; gap: 4px;
+  height: calc(var(--bar-h) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) max(4px, env(safe-area-inset-right)) 0 max(4px, env(safe-area-inset-left));
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.appbar-side { display: flex; align-items: center; gap: 2px; min-width: 48px; }
+.appbar-right { justify-content: flex-end; }
+.appbar-title { flex: 1; min-width: 0; text-align: center; font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.appbar-title .sub { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; padding: 0 8px;
+  background: none; border: 0; border-radius: 10px; color: var(--text);
+}
+.icon-btn:active { background: var(--surface-2); }
+.icon-btn svg { width: 22px; height: 22px; }
+.icon-btn.text { font-size: 15px; color: var(--accent); font-weight: 600; }
+.badge { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; padding: 2px 6px; border-radius: 6px; background: var(--warn); color: #111; white-space: nowrap; }
+.badge.mock { background: #8b5cf6; color: #fff; }
+.conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin: 0 6px; flex: none; }
+.conn-dot.on { background: var(--entry); }
+.conn-dot.poll { background: var(--warn); }
+.conn-dot.off { background: var(--sell); }
+.banner { flex: none; padding: 6px 12px; font-size: 13px; text-align: center; background: var(--warn); color: #111; }
+.banner.error { background: var(--sell); color: #fff; }
+
+.views { flex: 1; min-height: 0; position: relative; }
+.view { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; display: none; -webkit-overflow-scrolling: touch; }
+.view.active { display: block; }
+.view-chart.active { display: flex; flex-direction: column; overflow: hidden; }
+
+.tabbar {
+  flex: none; display: flex; background: var(--surface); border-top: 1px solid var(--line);
+  height: calc(var(--tab-h) + env(safe-area-inset-bottom)); padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.tab {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  background: none; border: 0; color: var(--muted); font-size: 11px; min-width: 0;
+}
+.tab svg { width: 24px; height: 24px; }
+.tab.active { color: var(--accent); }
+
+/* ===== Danh sách chung ===== */
+.section-title { padding: 14px 14px 6px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.list { background: var(--surface); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; min-height: 48px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.row:last-child { border-bottom: 0; }
+.row.tap:active { background: var(--surface-2); }
+.row .grow { flex: 1; min-width: 0; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 14px; }
+.kv > :first-child { color: var(--muted); }
+.empty { padding: 28px 16px; text-align: center; color: var(--muted); }
+
+/* ===== Báo giá ===== */
+.q-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 14px; align-items: center; padding: 8px 14px; min-height: 64px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.q-row:active { background: var(--surface-2); }
+.q-sym { font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.q-meta { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.q-px { text-align: right; min-width: 92px; }
+.q-hl { font-size: 11px; color: var(--muted); text-align: right; white-space: nowrap; }
+.q-closed { color: var(--warn); }
+.q-edit { display: flex; gap: 2px; }
+.px { white-space: nowrap; line-height: 1.05; }
+.px .pre { font-size: 14px; }
+.px .big { font-size: 22px; font-weight: 600; }
+.px sup { font-size: 12px; font-weight: 600; vertical-align: top; position: relative; top: 1px; }
+.px.up { color: var(--buy); }
+.px.down { color: var(--sell); }
+.px.flat { color: var(--text); }
+
+/* ===== Biểu đồ ===== */
+.chart-toolbar { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.tb-scroll { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.tb-scroll::-webkit-scrollbar { display: none; }
+.tb-actions { flex: none; display: flex; align-items: center; gap: 2px; padding-left: 4px; border-left: 1px solid var(--line); }
+.tb-actions .chip { color: var(--text); padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; }
+.chip { flex: none; min-width: 40px; height: 34px; padding: 0 9px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--muted); font-size: 13px; font-weight: 600; }
+.chip.active { color: var(--accent); border-color: var(--accent); }
+.chip.sym { color: var(--text); font-size: 15px; display: inline-flex; align-items: center; gap: 4px; }
+.chart-wrap { flex: 1; min-height: 0; position: relative; background: var(--chart-bg); }
+.chart-host { position: absolute; inset: 0; }
+/* Góc trên trái vùng nến, xếp dọc: thanh chọn giá lệnh chờ | bảng Mua/Bán | dòng OHLC.
+   --plot-w (JS đặt) = bề rộng vùng nến trừ lề: bảng và dòng OHLC không đè lên trục giá */
+.chart-tl { position: absolute; left: 6px; right: 6px; top: 6px; z-index: 4; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+.chart-legend { max-width: var(--plot-w, 100%); padding-left: 2px; font-size: 11px; line-height: 15px; color: var(--muted); }
+.chart-legend b { color: var(--text); font-weight: 600; }
+.chart-legend .lg-sym, .chart-legend .lg-ohlc { display: inline-block; white-space: nowrap; }
+.chart-legend .lg-sym { margin-right: 8px; }
+.oneclick { display: flex; align-items: stretch; gap: 6px; }
+.oc-main, .oneclick .oc-pend { pointer-events: auto; border-radius: 8px; box-shadow: var(--shadow); }
+.oc-main { display: flex; height: 42px; overflow: hidden; }
+.oneclick button { border: 0; padding: 0 10px; color: #fff; font-weight: 700; display: flex; flex-direction: column; justify-content: center; line-height: 1.1; min-width: 70px; }
+.oneclick .oc-sell { background: var(--sell); text-align: left; }
+.oneclick .oc-buy { background: var(--buy); text-align: right; }
+.oneclick .oc-sell small, .oneclick .oc-buy small { font-size: 10px; font-weight: 600; opacity: 0.85; }
+.oneclick .oc-vol { display: flex; align-items: center; background: var(--surface); color: var(--text); }
+.oneclick .oc-vol button { min-width: 28px; padding: 0; background: none; color: var(--text); font-size: 18px; }
+.oneclick .oc-vol input { width: 52px; border: 0; background: none; text-align: center; font-weight: 600; padding: 0; }
+.oneclick .oc-pend { min-width: 0; height: 42px; padding: 0 10px; background: var(--surface); color: var(--text); align-items: center; }
+.oneclick .oc-pend small { font-size: 9px; font-weight: 600; color: var(--muted); }
+.oneclick .oc-pend span { font-size: 13px; }
+/* vùng nến hẹp (màn dọc): nút LIMIT xuống dòng dưới bảng, chữ nằm ngang */
+.chart-wrap.oc-stack .oneclick { flex-direction: column; align-items: flex-start; }
+.chart-wrap.oc-stack .oneclick .oc-pend { flex-direction: row; align-items: center; gap: 6px; height: 30px; }
+/* hẹp hơn nữa (máy 360px): thu nhỏ bảng cho vừa */
+.chart-wrap.oc-compact .oneclick .oc-sell, .chart-wrap.oc-compact .oneclick .oc-buy { padding: 0 7px; min-width: 0; font-size: 13px; }
+.chart-wrap.oc-compact .oneclick .oc-vol button { min-width: 24px; }
+.chart-wrap.oc-compact .oneclick .oc-vol input { width: 40px; font-size: 14px; }
+.chart-pick { align-self: stretch; pointer-events: auto; display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 4px 4px 4px 12px; border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-size: 13px; }
+.chart-pick .pk-hint { flex: 1; color: var(--muted); }
+.chart-pick .pk-price { flex: 1; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--accent); }
+.chart-pick .pk-btn { flex: none; height: 34px; padding: 0 12px; border: 0; border-radius: 6px; color: #fff; font-weight: 700; font-size: 13px; }
+.chart-pick .pk-btn.buy { background: var(--buy); }
+.chart-pick .pk-btn.sell { background: var(--sell); }
+.chart-pick .pk-cancel { flex: none; height: 34px; min-width: 34px; padding: 0 8px; border: 0; background: none; color: var(--muted); font-size: 14px; display: inline-flex; align-items: center; justify-content: center; }
+.chart-pick .pk-cancel svg { width: 18px; height: 18px; }
+.chart-countdown { position: absolute; right: 0; z-index: 3; height: 17px; line-height: 17px; text-align: center; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; color: #fff; background: var(--muted); pointer-events: none; }
+.chart-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); pointer-events: none; z-index: 2; }
+.chart-reset { position: absolute; right: 70px; bottom: 36px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px 0 11px; border-radius: 20px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; box-shadow: var(--shadow); }
+.chart-reset svg { width: 18px; height: 18px; }
+
+/* ===== Giao dịch ===== */
+.acct { background: var(--surface); border-bottom: 1px solid var(--line); padding: 6px 0; }
+.acct .kv { padding: 4px 14px; }
+.pos-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.pos-row:active { background: var(--surface-2); }
+.pos-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pos-title .side { font-weight: 500; }
+.pos-sub { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.pos-pl { text-align: right; font-weight: 600; font-size: 16px; align-self: center; grid-row: span 2; }
+.appbar-pl { font-size: 17px; font-weight: 700; }
+
+/* ===== Lịch sử ===== */
+.seg { display: flex; margin: 10px 12px; padding: 3px; gap: 3px; background: var(--surface-2); border-radius: 10px; }
+.seg button { flex: 1; height: 34px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 14px; font-weight: 600; }
+.seg button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }
+.chips { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chips .chip { border-color: var(--line); }
+.chips .chip.active { border-color: var(--accent); }
+.range { display: flex; gap: 8px; padding: 8px 12px 0; align-items: center; }
+.range input { flex: 1; min-width: 0; height: 40px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
+.summary { background: var(--surface); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px 0; margin-top: 10px; }
+.summary .kv { padding: 3px 14px; }
+.h-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.h-row .grow { min-width: 0; }
+
+/* ===== Nút, ô nhập ===== */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 46px; padding: 0 16px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-weight: 600;
+}
+.btn:active { filter: brightness(1.15); }
+.btn:disabled { opacity: 0.45; pointer-events: none; }
+.btn-block { width: 100%; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn-buy { background: var(--buy); border-color: var(--buy); color: #fff; }
+.btn-sell { background: var(--sell); border-color: var(--sell); color: #fff; }
+.btn-danger { color: var(--sell); }
+.btn-ghost { background: none; }
+.btn .sub { display: block; font-size: 12px; font-weight: 500; opacity: 0.9; }
+.btn-col { flex-direction: column; gap: 0; line-height: 1.15; }
+.btn-row { display: flex; gap: 10px; }
+.btn-row > .btn { flex: 1; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.field input, .field select, .input {
+  height: 46px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 16px; width: 100%;
+}
+.form-error { min-height: 18px; font-size: 13px; color: var(--sell); }
+.form-hint { font-size: 12px; color: var(--muted); min-height: 16px; }
+.stepper { display: flex; align-items: stretch; height: 46px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); overflow: hidden; }
+.stepper button { flex: none; width: 46px; border: 0; background: none; font-size: 22px; color: var(--text); }
+.stepper button:active { background: var(--line); }
+.stepper input { flex: 1; min-width: 0; border: 0; background: none; text-align: center; font-size: 17px; font-weight: 600; padding: 0; }
+.stepper input::placeholder { color: var(--muted); font-weight: 400; }
+.stepper.invalid { border-color: var(--sell); }
+.stepper .clear { width: 38px; font-size: 16px; color: var(--muted); }
+.stepper.no-value .clear { display: none; }
+.toggle { position: relative; width: 50px; height: 30px; flex: none; }
+.toggle input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.toggle span { position: absolute; inset: 0; border-radius: 15px; background: var(--line); transition: background 0.15s; pointer-events: none; }
+.toggle span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform 0.15s; }
+.toggle input:checked + span { background: var(--accent); }
+.toggle input:checked + span::after { transform: translateX(20px); }
+
+/* ===== Sheet (bảng trượt từ dưới lên) ===== */
+.sheet-backdrop { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.5); opacity: 0; transition: opacity 0.18s; }
+.sheet-backdrop.open { opacity: 1; }
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 51; max-height: calc(100dvh - 24px - env(safe-area-inset-top));
+  display: flex; flex-direction: column; background: var(--surface); border-radius: 16px 16px 0 0; box-shadow: var(--shadow);
+  transform: translateY(100%); transition: transform 0.22s ease-out; padding-bottom: env(safe-area-inset-bottom);
+  max-width: 640px; margin: 0 auto;
+}
+.sheet.open { transform: none; }
+.sheet.full { height: calc(100dvh - 24px - env(safe-area-inset-top)); }
+.sheet-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 6px 4px 14px; border-bottom: 1px solid var(--line); min-height: 52px; }
+.sheet-head h2 { flex: 1; margin: 0; font-size: 17px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet-head h2 .sub { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.sheet-body.flush { padding: 0; gap: 0; }
+.menu-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: 16px; }
+.menu-item:active { background: var(--surface-2); }
+.menu-item.danger { color: var(--sell); }
+.menu-item.added { color: var(--muted); }
+.menu-item.added svg { color: var(--buy); }
+.menu-item svg { width: 22px; height: 22px; color: var(--muted); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.est { font-size: 12px; min-height: 16px; }
+.field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.order-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.tickchart { height: 110px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); position: relative; }
+.confirm-box { background: var(--surface-2); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.confirm-box .big { font-size: 18px; font-weight: 700; }
+pre.json { margin: 0; padding: 10px; border-radius: 10px; background: var(--surface-2); font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.search { position: sticky; top: 0; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--line); }
+
+/* ===== Toast ===== */
+.toasts { position: fixed; z-index: 80; left: 0; right: 0; top: calc(env(safe-area-inset-top) + var(--bar-h) + 6px); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; padding: 0 10px; }
+.toast { max-width: 560px; width: 100%; padding: 10px 14px; border-radius: 12px; background: var(--surface-2); color: var(--text); box-shadow: var(--shadow); border-left: 4px solid var(--muted); font-size: 14px; pointer-events: auto; opacity: 0; transform: translateY(-8px); transition: opacity 0.18s, transform 0.18s; }
+.toast.show { opacity: 1; transform: none; }
+.toast.ok, .toast.profit, .toast.buy { border-left-color: var(--buy); }
+.toast.error, .toast.loss, .toast.sell { border-left-color: var(--sell); }
+.toast.warn { border-left-color: var(--warn); }
+
+/* Điện thoại xoay ngang ở tab Biểu đồ: chart toàn màn hình */
+@media (orientation: landscape) and (max-height: 520px) {
+  body.tab-chart .appbar, body.tab-chart .tabbar, body.tab-chart .banner { display: none; }
+  body.tab-chart .chart-toolbar { padding-left: max(6px, env(safe-area-inset-left)); padding-right: max(6px, env(safe-area-inset-right)); }
+}
+@media (min-width: 700px) {
+  .views { max-width: 960px; width: 100%; margin: 0 auto; }
+}

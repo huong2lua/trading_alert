@@ -18,6 +18,8 @@ const doneBars = new Set(); // chống vào 2 lệnh cho cùng 1 nến
 
 export const isTradingEnabled = () => cfg.enabled;
 export const tradingInstrument = () => cfg.instrument;
+// Trần lot và độ trượt (point) dùng chung cho web giao dịch (src/webtrade)
+export const tradingLimits = () => ({ maxVolume: cfg.maxVolume, deviation: cfg.deviation });
 
 export function getClient() {
   if (!client) {

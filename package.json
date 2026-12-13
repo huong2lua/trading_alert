@@ -7,12 +7,16 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "web": "node src/webtrade/server.js",
+    "web:mock": "WEBTRADE_MOCK=1 node src/webtrade/server.js"
   },
   "dependencies": {
     "@grammyjs/auto-retry": "^2.0.2",
     "@mathieuc/tradingview": "^4.1.2",
     "dotenv": "^18.0.10",
-    "grammy": "^1.48.0"
+    "grammy": "^1.48.0",
+    "lightweight-charts": "^5.4.0",
+    "ws": "^8.23.2"
   }
 }

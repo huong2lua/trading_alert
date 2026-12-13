@@ -75,6 +75,18 @@ EXNESS_DEVIATION_POINTS=300    # trượt giá chấp nhận cho lệnh market/�
 - `deviation` mặc định 300 point (0.3$ với XAUUSD 3 số lẻ) chưa thử thực tế; requote nhiều thì tăng `EXNESS_DEVIATION_POINTS`.
 - Tài liệu: https://www.exness-api.com (trang reference không hiển thị bảng tham số; file OpenAPI ở /openapi/trading.public.yaml, bản lưu tại `src/docs/trading.public.yaml`).
 
+## Web app giao dịch (`src/webtrade/`) – WebSocket và các API mới dùng (2026-12-13)
+Web app (`npm run web`) dùng thêm các phần sau của spec. **Tất cả mới chạy với Exness giả lập (`WEBTRADE_MOCK=1`), chưa chạy với Exness thật.**
+- `client.js` thêm: `getOperation(id)` (`GET …/operations/{id}`), `getOrdersHistory(q)` / `getDealsHistory(q)` (`from`/`to` ISO, `cursor` chỉ đi với `limit`, `limit` 1–200, `instrument`), `wsParams(stream)` và tham số `idem` tuỳ chọn cho mọi lệnh ghi (web dùng `idem` do trình duyệt sinh làm `EXN-IDEMPOTENCY-KEY`; lệnh nhiều bước dùng `idem.1`, `idem.2`…; bỏ trống thì vẫn `randomUUID()` như cũ, `/ex` không đổi).
+- Lịch sử: khoảng `from`–`to` tối đa `history_range_days`, lùi xa nhất `history_age_days` (đọc từ `/limits`); server chia khoảng và gom trang theo cursor.
+- WebSocket (theo spec): `wss://<access point>/v1/server-events/accounts/{id}/ws/events` và `…/ws/ticks`. Handshake ký như `GET` với path là đúng đường dẫn WS (`wsParams()` ký mới mỗi lần nối).
+  - `events`: gửi `{ id, subscribe: { event: "transactions" } }` và `{ id, subscribe: { event: "account_state" } }`; nhận `trading_state_snapshot`, `transaction_event` (`operation_id`, `client_request_id`, `status`, `payload { orders, positions, deals, account_state }`), `account_state_event` mỗi ~2 s.
+  - `ticks`: `{ id, subscribe: { event: "ticks", instruments: [...] } }`; tick `{ instrument, bid, ask, timestamp }`, có thể bị giới hạn 1 tick/500 ms mỗi mã. Spec **không có unsubscribe**: bỏ mã thì server chỉ lọc, lần nối lại mới đăng ký danh sách mới.
+  - Lỗi: `{ id, code, error_message }`.
+- Chưa kiểm chứng: handshake có được chấp nhận không, dạng gói tin thật (`upstream.js` chấp nhận nhiều dạng: object, mảng, có hoặc không bọc `payload`), giới hạn số kết nối WS (`limits.websocket`). Chạy `node exness-ws-check.js [giây]` trên máy có key: CHỈ ĐỌC, in `limits.websocket`, tối đa 20 gói đầu của mỗi luồng rồi tự thoát (mặc định 30 s). Dạng gói thật khác giả định thì sửa `parseTicks` / `onEvent` theo kết quả và ghi lại ở đây.
+- Dự phòng: WS hỏng 5 lần liên tiếp → server chuyển sang polling (snapshot mỗi 3 s, giá từ nến M1 `price_type=both`, xoay vòng trong giới hạn rate), chấm kết nối trên app chuyển màu vàng.
+- Thứ tự thử với Exness thật: `node exness-ws-check.js` → `npm run web` ở DRY RUN (giá, chart, vị thế, lịch sử phải khớp MT5) → tài khoản **demo** với `EXNESS_TRADING_ENABLED=true`: market, limit, sửa/xoá SL-TP, đóng một phần, huỷ lệnh chờ.
+
 ## Lưu ý khi thay nguồn TradingView
 - Nến Exness (bid) khác OANDA trên TradingView vài giá → ATR/MACD và mức entry/SL/TP sẽ lệch nhẹ so với chart TradingView, nhưng khớp với chart MT5 của Exness.
 - Nạp đủ nến lịch sử (≥ 300) trước khi tính MACD 12/26/9 và ATR 14 để giá trị ổn định.

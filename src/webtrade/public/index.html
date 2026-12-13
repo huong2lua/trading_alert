@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>FX Giao dịch</title>
+  <meta name="description" content="Giao dịch tài khoản cá nhân">
+  <meta name="theme-color" content="#101318">
+  <meta name="color-scheme" content="dark light">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="FX Giao dịch">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="splash" class="splash">
+    <div class="splash-logo" aria-hidden="true"></div>
+    <div class="muted">Đang mở…</div>
+  </div>
+
+  <form id="login" class="login" hidden autocomplete="on">
+    <div class="login-box">
+      <div class="login-logo" aria-hidden="true"></div>
+      <h1>FX Giao dịch</h1>
+      <!-- ô tên ẩn: để trình quản lý mật khẩu lưu/điền đúng (app chỉ có 1 người dùng) -->
+      <input type="text" name="username" autocomplete="username" value="fx" hidden>
+      <label class="field">
+        <span>Mật khẩu</span>
+        <input id="login-password" type="password" name="password" autocomplete="current-password" required enterkeyhint="go">
+      </label>
+      <div id="login-error" class="form-error" role="alert"></div>
+      <button type="submit" class="btn btn-primary btn-block">Đăng nhập</button>
+    </div>
+  </form>
+
+  <div id="app" class="app" hidden>
+    <header class="appbar">
+      <div class="appbar-side" id="appbar-left"></div>
+      <div class="appbar-title" id="appbar-title"></div>
+      <div class="appbar-side appbar-right">
+        <span id="mode-badge" class="badge" hidden></span>
+        <span id="conn-dot" class="conn-dot" title="Kết nối"></span>
+        <span id="appbar-right"></span>
+      </div>
+    </header>
+    <div id="banner" class="banner" hidden></div>
+    <main class="views">
+      <section id="view-quotes" class="view" data-tab="quotes"></section>
+      <section id="view-chart" class="view view-chart" data-tab="chart"></section>
+      <section id="view-trade" class="view" data-tab="trade"></section>
+      <section id="view-history" class="view" data-tab="history"></section>
+      <section id="view-settings" class="view" data-tab="settings"></section>
+    </main>
+    <nav class="tabbar" id="tabbar" aria-label="Điều hướng"></nav>
+  </div>
+
+  <div id="sheets"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

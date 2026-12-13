@@ -78,12 +78,13 @@ export class ExnessClient {
     }
   }
 
-  // Lệnh ghi: mỗi request 1 idempotency key (UUID, hợp lệ theo spec 5..128 ký tự [A-Za-z0-9._~-])
-  async #write(method, path, body) {
-    return this.#send(await this.getAccessPoint(), method, path, body, randomUUID());
+  // Lệnh ghi: mỗi request 1 idempotency key (hợp lệ theo spec 5..128 ký tự [A-Za-z0-9._~-]).
+  // idem bỏ trống => UUID mới. Gửi lại đúng idem + đúng body thì Exness trả operation cũ, không chạy lần 2
+  async #write(method, path, body, idem) {
+    return this.#send(await this.getAccessPoint(), method, path, body, idem || randomUUID());
   }
 
-  post(path, body) { return this.#write('POST', path, body); }
+  post(path, body, idem) { return this.#write('POST', path, body, idem); }
 
   acc(p) { return `/v1/${p.replace('{id}', encodeURIComponent(this.accountId))}`; }
 
@@ -159,28 +160,29 @@ export class ExnessClient {
 
   // ===== Lệnh ghi (đều trả ACK { operation_id, status: 'accepted' }) =====
 
-  openPosition(args) {
-    return this.post(this.acc('trading/accounts/{id}/positions'), ExnessClient.openPositionBody(args));
+  // idem (tuỳ chọn) ở mọi lệnh ghi: xem #write
+  openPosition(args, idem) {
+    return this.post(this.acc('trading/accounts/{id}/positions'), ExnessClient.openPositionBody(args), idem);
   }
 
   // Lệnh chờ: type = 'limit' | 'stop'
-  placePending(args) {
-    return this.post(this.acc('trading/accounts/{id}/orders'), ExnessClient.pendingBody(args));
+  placePending(args, idem) {
+    return this.post(this.acc('trading/accounts/{id}/orders'), ExnessClient.pendingBody(args), idem);
   }
 
   // Đặt SL/TP cho position bằng lệnh sltp mới
-  setPositionSltp(args) {
-    return this.post(this.acc('trading/accounts/{id}/orders'), ExnessClient.sltpBody(args));
+  setPositionSltp(args, idem) {
+    return this.post(this.acc('trading/accounts/{id}/orders'), ExnessClient.sltpBody(args), idem);
   }
 
   // Sửa lệnh chờ hoặc lệnh sltp (PATCH)
-  modifyOrder(orderId, args) {
-    return this.#write('PATCH', this.acc(`trading/accounts/{id}/orders/${encodeURIComponent(orderId)}`), ExnessClient.modifyBody(args));
+  modifyOrder(orderId, args, idem) {
+    return this.#write('PATCH', this.acc(`trading/accounts/{id}/orders/${encodeURIComponent(orderId)}`), ExnessClient.modifyBody(args), idem);
   }
 
   // Huỷ lệnh chờ hoặc lệnh sltp
-  cancelOrder(orderId) {
-    return this.#write('DELETE', this.acc(`trading/accounts/{id}/orders/${encodeURIComponent(orderId)}`));
+  cancelOrder(orderId, idem) {
+    return this.#write('DELETE', this.acc(`trading/accounts/{id}/orders/${encodeURIComponent(orderId)}`), undefined, idem);
   }
 
   // Query đóng position: volume (bỏ trống = đóng hết), price + deviation (point) cho exec_mode instant
@@ -194,18 +196,53 @@ export class ExnessClient {
   }
 
   // Đóng position. Tham số nằm ở query, DELETE không có body
-  closePosition(positionId, opts = {}) {
-    return this.#write('DELETE', this.acc(`trading/accounts/{id}/positions/${encodeURIComponent(positionId)}`) + ExnessClient.closeQuery(opts));
+  closePosition(positionId, opts = {}, idem) {
+    return this.#write('DELETE', this.acc(`trading/accounts/{id}/positions/${encodeURIComponent(positionId)}`) + ExnessClient.closeQuery(opts), undefined, idem);
   }
 
   getSnapshot() { return this.get(this.acc('trading/accounts/{id}/snapshot')); }
 
+  // Trạng thái 1 operation: pending | confirmed | rejected | failed
+  getOperation(operationId) {
+    return this.get(this.acc(`trading/accounts/{id}/operations/${encodeURIComponent(operationId)}`));
+  }
+
+  // Query lịch sử: có cursor thì chỉ gửi cursor + limit (spec cấm kèm bộ lọc khác)
+  static historyQuery({ from, to, cursor, limit, instrument, orderState, dealType } = {}) {
+    const q = new URLSearchParams();
+    if (cursor) q.set('cursor', cursor);
+    else {
+      if (from != null) q.set('from', new Date(from).toISOString());
+      if (to != null) q.set('to', new Date(to).toISOString());
+      if (instrument) q.set('instrument', instrument);
+      if (orderState) q.set('order_state', orderState);
+      if (dealType) q.set('deal_type', dealType);
+    }
+    if (limit != null) q.set('limit', String(limit));
+    const s = q.toString();
+    return s ? `?${s}` : '';
+  }
+
+  // Lệnh đã đóng (filled/cancelled/rejected): { items: [{ event_time, order }], next_cursor, has_more }
+  getOrdersHistory(q) { return this.get(this.acc('history/accounts/{id}/orders') + ExnessClient.historyQuery(q)); }
+
+  // Deal (open/close/balance/...): { items: [{ event_time, deal }], next_cursor, has_more }
+  getDealsHistory(q) { return this.get(this.acc('history/accounts/{id}/deals') + ExnessClient.historyQuery(q)); }
+
+  // WebSocket: stream = 'events' | 'ticks'. Handshake ký như GET, path ký phải đúng path WS (không query).
+  // Ký mới mỗi lần kết nối vì timestamp phải sát giờ server
+  async wsParams(stream) {
+    const path = this.acc(`server-events/accounts/{id}/ws/${stream}`);
+    const base = await this.getAccessPoint();
+    const headers = signedHeaders({ apiKey: this.apiKey, key: this.key, method: 'GET', pathWithQuery: path });
+    return { url: base.replace(/^http/i, 'ws') + path, headers };
+  }
+
   // Trạng thái operation: pending -> confirmed | rejected | failed (kèm error_code, error_message)
   async waitOperation(operationId, { intervalMs = 1000, timeoutMs = 30000 } = {}) {
-    const path = this.acc(`trading/accounts/{id}/operations/${encodeURIComponent(operationId)}`);
     const end = Date.now() + timeoutMs;
     for (;;) {
-      const op = await this.get(path);
+      const op = await this.getOperation(operationId);
       if (TERMINAL.has(op?.status)) return op;
       if (Date.now() > end) throw new Error(`Hết thời gian chờ operation ${operationId}`);
       await sleep(intervalMs);

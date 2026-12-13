@@ -13,6 +13,8 @@ A long-running Node.js (ESM) process that does three things around Telegram:
 
 5. **`/ex`** (`src/bot.js` → `executeCommand` / `exnessStatus` in `src/exness/trader.js`): the same trade syntax as the MT5 bridge, prefixed with `/ex`, executed directly on the Exness account through the Trader API (never sent to the EAs). Owner-only, private chat. `/ex` alone shows balance, positions and pending orders. Lot is sized from R and SL distance using the instrument's `contract_size`/`volume_step`, capped by `EXNESS_MAX_VOLUME`. Market vs limit follows the EA rule (price already past entry → market). With `EXNESS_TRADING_ENABLED` not `true` (the default) it is a DRY RUN: reads only, replies with the request bodies it would send. `src/docs/trading.public.yaml` is the authoritative API spec; field-level fixes and details are in `EXNESS_CANDLES.md`.
 
+6. **Web trading app** (`src/webtrade/`, `npm run web`): a separate process serving a single-user, mobile-first PWA laid out like MT5 mobile (Báo giá · Biểu đồ · Giao dịch · Lịch sử · Cài đặt). The UI is entirely in Vietnamese and the charts use Lightweight Charts v5, served from `node_modules` (no CDN). The browser only talks to this server. The server holds the Exness key, keeps the two Exness WebSockets (events, ticks) and fans out to every tab over SSE. Trades go through `POST /api/trade` and follow the same `EXNESS_TRADING_ENABLED` (DRY RUN by default), `EXNESS_MAX_VOLUME` and `EXNESS_DEVIATION_POINTS` as `/ex`. `WEBTRADE_MOCK=1` runs it against an in-memory fake Exness (`mock.js`); `WEBTRADE_MOCK=dry` also simulates DRY RUN. The WebSocket side has only run against the mock so far (see `EXNESS_CANDLES.md`).
+
 Code comments, logs and user-facing messages are in Vietnamese. Keep them that way.
 
 ## Commands
@@ -21,6 +23,10 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 - `node test-bridge.mjs`: prints how `parseCommand` handles valid and invalid trade commands. It needs no `.env`.
 - `node test-liq.mjs`: prints the `/liq` message to the console (fetches from TradingView, sends nothing to Telegram).
 - `node test-calendar.mjs`: manual smoke test. It fetches the calendar (through the cache) and sends the `/week` message to `TELEGRAM_CHAT_ID`.
+- `npm run web`: the web trading app (`node src/webtrade/server.js`, default http://127.0.0.1:3004). It needs `WEBTRADE_PASSWORD` (or `WEB_PASSWORD`) and the `EXNESS_*` keys.
+- `npm run web:mock`: the same app against the fake Exness, so no keys are needed. Run `WEBTRADE_MOCK=dry node src/webtrade/server.js` to also get DRY RUN.
+- `node exness-ws-check.js [seconds]`: read-only probe of the two Exness WebSockets. It prints `limits.websocket` and the first 20 packets of each stream, then exits (default 30 s).
+- `node src/webtrade/make-icons.mjs`: regenerates the PWA icons in `src/webtrade/public/icons/` (pure Node, no dependencies).
 - No build, lint or test framework is set up.
 
 ## Environment
@@ -33,6 +39,12 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 - `CAL_DIGEST_CHAT_ID`, `CAL_ALERT_CHAT_ID`: optional. Both default to `TELEGRAM_CHAT_ID`.
 - `SOCKET_TOKEN`: the shared secret EAs send in HELLO. Without it the bridge does not start.
 - `TELEGRAM_OWNER_ID`: the only Telegram user whose private messages are treated as trade commands.
+- Web app:
+  - `WEBTRADE_PASSWORD` falls back to `WEB_PASSWORD`. The server exits if neither is set, or if it is still the `.env.example` placeholder.
+  - `WEBTRADE_HOST` (default `127.0.0.1`) and `WEBTRADE_PORT` (default 3004).
+  - `WEBTRADE_TLS_CERT` + `WEBTRADE_TLS_KEY`: when both are set, the server runs HTTPS itself. The PWA, the service worker and `crypto.randomUUID` need HTTPS or localhost, so a phone should reach the app through an HTTPS proxy or tunnel, or through this.
+  - `WEBTRADE_MOCK`: `1` or `dry`.
+  - The watchlist is persisted to `data/webtrade.json` (`data/webtrade.mock.json` in mock mode). Symbols the account does not have are filtered out when it is read.
 
 All tunables (symbol, timeframe, ATR/MACD lengths, history, calendar hours/intervals) are constants in `src/config.js`.
 
@@ -66,3 +78,39 @@ All tunables (symbol, timeframe, ATR/MACD lengths, history, calendar hours/inter
   - Lot size comes from `risk` and the distance to SL (`CalcLotForRisk`). `MAX_RISK_MONEY` is a per-account cap.
   - For BUY/SELL it places a LIMIT order at entry. If price has already moved past entry in the favourable direction, it opens at MARKET instead, with the lot recomputed.
   - `SL`/`TP`/`BE` apply to every open gold position. `CANCEL` deletes Buy/Sell Limits. `CLOSE` closes open gold positions, either all or one side, including manual trades unless `CLOSE_ONLY_OWN_POSITIONS` is set.
+
+**Web trading app** (`src/webtrade/`; it must not import `src/outputs/telegram.js`, which throws without a bot token)
+- `server.js`: `node:http`, no framework, no build step.
+  - Routes: `/api/login`, `/api/logout`, `/api/me`, `/api/stream`, `/api/instruments`, `/api/info`, `/api/candles`, `/api/history`, `/api/watchlist`, `/api/trade`.
+  - `/api/stream` is SSE with the events `hello`, `state`, `account`, `ticks`, `info`, `notice`, `conn`, `watchlist` and `clock`.
+  - Static files come from `public/` with an extension allowlist.
+  - `/vendor/lightweight-charts.mjs` is the package's standalone ESM build, located through `import.meta.resolve`.
+  - `sw.js` gets a content-hash version when served.
+  - Strict CSP (`script-src 'self'`).
+  - Exness errors map to 404/400/502; a 401/403 from Exness is never passed through to the browser.
+- `auth.js`: one password and an HMAC-signed cookie `fxt`. Login locks for 15 min after 5 failures per IP. Every non-GET must be JSON ≤ 4 KB with a same-host `Origin`.
+- `upstream.js` (real Exness):
+  - REST goes through `getClient()`.
+  - The `events` and `ticks` WebSockets are signed with `wsParams()` and reconnect with backoff.
+  - After 5 consecutive WS failures it falls back to polling: a snapshot every 3 s, and prices from M1 `price_type=both`.
+  - `mock.js` implements the same interface.
+- `market.js`:
+  - Rate-limit pacers from `/limits`.
+  - Instrument info cached for 1 h, including the conversion pair to the account currency.
+  - Candles.
+  - Orders/deals history, chunked by `history_range_days`.
+- `state.js`: the server-side source of truth.
+  - It holds positions (SL/TP merged from their `sltp` orders), pending orders, account, ticks and daily H/L.
+  - It applies snapshot and transaction events, then reconciles with a REST snapshot 1.5 s after each transaction.
+  - It builds the Vietnamese notices.
+  - `waitOutcome` resolves an operation from WS events, or by polling `getOperation`.
+- `trade.js`:
+  - Validates with `public/js/calc.js` (shared with the browser) and computes the lot from risk $ on the server.
+  - Adds price + deviation for `instant` instruments.
+  - Uses the browser's `idem` as `EXN-IDEMPOTENCY-KEY` (multi-step actions use `idem.N`). The same `idem` is deduped for 5 min, and a request whose `ts` is older than 30 s is refused.
+  - In DRY RUN it returns the request bodies instead of sending them.
+- `public/`: vanilla ES modules.
+  - `js/views/*` holds one module per tab; `js/ui/*` holds sheets, steppers and toasts. `store.js` is a pub/sub store; `api.js` does fetch + SSE with a 40 s watchdog.
+  - The server imports `calc.js` and `errors.js` too, so keep them free of DOM code.
+  - Colours follow MT5: buy/profit/up blue, sell/loss/down red, SL/TP red dashed, open price green dashed.
+  - Keep Lightweight Charts' `attributionLogo` on (Apache-2.0 attribution). No MetaQuotes or Exness logos; the icons are self-drawn.
