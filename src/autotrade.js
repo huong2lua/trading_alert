@@ -6,13 +6,16 @@ import {
   ARM_DEFAULT_HOURS,
   ARM_MAX_HOURS,
   ARM_MAX_LAG_SEC,
+  EXNESS_READY,
+  EXNESS_INSTRUMENT,
 } from './config.js';
 import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from './orders.js';
 import { getTpR, getExpMin, validExp, normExp, EXP_MAX } from './settings.js';
 import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
 import { broadcast, countClients, log } from './bridge/tcp.js';
 import { sendTelegram } from './outputs/telegram.js';
-import { esc, hhmm, ddmm } from './calendar/format.js';
+import { esc, hhmm, ddmm } from './format.js';
+import { isGoldMarketOpen } from './market.js';
 import { round } from './utils.js';
 import { readJson, writeJson } from './storage.js';
 
@@ -20,7 +23,7 @@ import { readJson, writeJson } from './storage.js';
 // Hẹn tự vào lệnh khi nến vừa đóng tạo CISD (lệnh /cisd, chỉ chủ bot, chat riêng).
 // Mỗi chiều 1 hẹn: BUY chờ CISD tăng, SELL chờ CISD giảm. Bắn 1 lần rồi tự hủy; chưa có tín hiệu thì hết hạn sau
 // ARM_DEFAULT_HOURS giờ (ghi đè được, vd 2h). Có mức giá thì chỉ vào lệnh sau khi giá đã chạm mức đó kể từ lúc hẹn.
-// Lệnh gửi EA dựng y như nút copy dưới tin M15 (orderPlans/orderText) rồi qua parseCommand như lệnh gõ tay.
+// Nến lấy từ Exness (src/session.js). Lệnh gửi EA dựng bằng orderPlans/orderText rồi qua parseCommand như lệnh gõ tay.
 // Lưu data/autotrade.json để khởi động lại không mất hẹn.
 // =====================
 const FILE = 'data/autotrade.json';
@@ -37,6 +40,7 @@ const OPT_WORD = { CLOSE: 'C', GOOD: 'G', DEEP: 'D' };
 const arms = { BUY: null, SELL: null };
 const timers = { BUY: null, SELL: null };
 let lastClose = null; // giá đóng nến gần nhất, để nhắc khi mức hẹn đã bị vượt sẵn (gõ nhầm)
+let lastCandleTime = null; // giờ mở (Unix giây) của nến Exness cuối đã xử lý, hiện ở /cisd
 
 const info = (...args) => console.log('[CISD]', ...args); // hẹn/bắn/hết hạn hiếm => luôn in
 const fmtTime = (ms) => `${hhmm(new Date(ms))} ${ddmm(new Date(ms))}`;
@@ -136,22 +140,24 @@ export function parseArm(raw) {
 
 /**
  * Việc cần làm với hẹn khi nến r vừa đóng (thuần, không sửa arm):
- * 'expire' hết hạn | 'wait' chờ tiếp | 'stale' có tín hiệu nhưng nến báo trễ | 'fire' gửi lệnh.
+ * 'expire' hết hạn | 'wait' chờ tiếp | 'stale' có tín hiệu nhưng không vào lệnh được | 'fire' gửi lệnh.
  * reached: đã chạm mức giá chưa, tính cả nến r (nến CISD tự chạm mức cũng được).
- * lagSec: nến r đóng được bao lâu rồi; quá ARM_MAX_LAG_SEC (nến 16:45 NY báo lúc 18:00, nến cuối T6 báo vào CN,
- * mất kết nối) thì không vào lệnh theo giá cũ.
+ * marketOpen: thị trường có đang mở lúc nowMs. Nến Exness lấy theo đồng hồ nên nến 16:45 NY được xử lý lúc 17:00
+ * (nghỉ phiên) và nến cuối T6 lúc đã đóng cửa cuối tuần => stale (closed: true), không đặt lệnh vào lúc nghỉ.
+ * lagSec: nến r đóng được bao lâu rồi; quá ARM_MAX_LAG_SEC (lỗi API, thử lại lâu) thì không vào lệnh theo giá cũ.
  */
-export function decide(arm, r, nowMs, tfSec = TF_SEC) {
+export function decide(arm, r, nowMs, tfSec = TF_SEC, marketOpen = true) {
   if (nowMs >= arm.until) return { action: 'expire', reached: arm.reached };
   const reached = arm.reached || (arm.side === 'BUY' ? r.low <= arm.level : r.high >= arm.level);
   if (r.cisd !== arm.side || !reached) return { action: 'wait', reached };
   const lagSec = nowMs / 1000 - (r.time + tfSec);
+  if (!marketOpen) return { action: 'stale', reached, lagSec, closed: true };
   return { action: lagSec <= ARM_MAX_LAG_SEC ? 'fire' : 'stale', reached, lagSec }; // tfSec null => NaN => stale
 }
 
 /**
- * Lệnh của từng kiểu entry trong hẹn, tính từ nến r (thuần). Chuỗi lệnh giống hệt nút copy dưới tin
- * (orderPlans/orderText với R, EXP, @id của hẹn) rồi qua parseCommand: SL/TP sai phía => error, không gửi.
+ * Lệnh của từng kiểu entry trong hẹn, tính từ nến r (thuần). Chuỗi lệnh dựng bằng orderPlans/orderText
+ * (với R, EXP, @id của hẹn) rồi qua parseCommand như lệnh gõ tay: SL/TP sai phía => error, không gửi.
  * Trả [{ opt, text, cmd } | { opt, text, error }].
  */
 export function armOrders(arm, r, tpR) {
@@ -188,18 +194,20 @@ function fire(arm, r) {
 }
 
 /**
- * Gọi ở mỗi nến vừa đóng (session.js, trước khi gửi tin để lệnh tới EA sớm nhất). Không bao giờ throw.
+ * Gọi ở mỗi nến Exness vừa đóng (src/session.js). Không bao giờ throw.
  * r: kết quả analyzeClosedCandle (null khi chưa đủ nến).
  */
 export function onClosedCandle(r) {
   if (!r) return;
   try {
     lastClose = r.close;
+    lastCandleTime = r.time;
     const now = Date.now();
+    const marketOpen = isGoldMarketOpen(now);
     for (const side of SIDES) {
       const arm = arms[side];
       if (!arm) continue;
-      const d = decide(arm, r, now);
+      const d = decide(arm, r, now, TF_SEC, marketOpen);
       if (d.action === 'expire') {
         expire(side, arm);
         continue;
@@ -217,10 +225,9 @@ export function onClosedCandle(r) {
       }
       if (d.action === 'stale') {
         const late = Number.isFinite(d.lagSec) ? ` ${Math.round(d.lagSec / 60)} phút` : '';
-        info(`${armTitle(arm)}: CISD nến báo trễ${late}, không vào lệnh`);
-        notify(
-          `⚠️ ${CISD_NAME[side]} ${TF_LABEL} (nến ${hhmm(new Date(r.time * 1000))}) báo trễ${late} (nghỉ phiên, cuối tuần hoặc mất kết nối) nên KHÔNG tự vào lệnh, hẹn vẫn giữ.`,
-        );
+        const why = d.closed ? 'đóng lúc thị trường nghỉ (nghỉ phiên hoặc cuối tuần)' : `báo trễ${late} (lỗi lấy nến Exness)`;
+        info(`${armTitle(arm)}: CISD nến ${why}, không vào lệnh`);
+        notify(`⚠️ ${CISD_NAME[side]} ${TF_LABEL} (nến ${hhmm(new Date(r.time * 1000))}) ${why} nên KHÔNG tự vào lệnh, hẹn vẫn giữ.`);
       }
     }
   } catch (err) {
@@ -253,12 +260,22 @@ function armBlock(a) {
     .join('\n');
 }
 
+// Nguồn nến Exness: thiếu cấu hình thì cảnh báo, có thì hiện nến cuối đã xử lý
+const NO_FEED = '⚠️ Thiếu cấu hình Exness (EXNESS_* trong .env): không có nến nên hẹn sẽ không bắn';
+function feedLine() {
+  if (!EXNESS_READY) return NO_FEED;
+  return lastCandleTime === null
+    ? `📈 Nến Exness ${esc(EXNESS_INSTRUMENT)} ${TF_LABEL}: chưa có nến mới đóng từ lúc bot chạy`
+    : `📈 Nến Exness ${esc(EXNESS_INSTRUMENT)} ${TF_LABEL} cuối: ${fmtTime(lastCandleTime * 1000)}`;
+}
+
 function statusText() {
   const list = SIDES.filter((s) => arms[s]).map((s) => armBlock(arms[s]));
   const n = countClients();
   return [
     list.length ? list.join('\n\n') : 'Không có hẹn CISD nào đang chờ.',
     n > 0 ? `🖥 ${n} EA đang kết nối` : '⚠️ Chưa có EA nào kết nối',
+    feedLine(),
     '',
     USAGE,
   ].join('\n');
@@ -317,6 +334,7 @@ export function cisdCommand(arg, sentAtSec) {
     n > 0
       ? `🖥 ${n} EA nhận lệnh đang kết nối`
       : `⚠️ Chưa có EA${arm.target ? ` @${esc(arm.target)}` : ''} nào kết nối: tới lúc có tín hiệu mà vẫn chưa có thì lệnh không được gửi`,
+    EXNESS_READY ? null : NO_FEED,
     `Hủy: /cisd off ${arm.side.toLowerCase()}`,
   ]
     .filter((l) => l !== null)

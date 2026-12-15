@@ -1,12 +1,9 @@
 import { ATR_LEN } from './config.js';
 import { round } from './utils.js';
 import { calcATR, calcLevels } from './indicators/atr.js';
-import { calcMacd4C } from './indicators/macd4c.js';
 import { calcCisd } from './indicators/cisd.js';
-import { calcRsiFan } from './indicators/rsi.js';
-import { calcDayLevels } from './indicators/levels.js';
 
-// closedCandles: cũ -> mới, phần tử cuối là nến vừa đóng
+// closedCandles: cũ -> mới, phần tử cuối là nến vừa đóng. Đủ cho hẹn /cisd: CISD + các mức ATR mà orderPlans đọc
 export function analyzeClosedCandle(closedCandles) {
   const closed = closedCandles[closedCandles.length - 1];
   const atr = calcATR(closedCandles, ATR_LEN);
@@ -19,11 +16,7 @@ export function analyzeClosedCandle(closedCandles) {
     low: closed.low,
     close: closed.close,
     atr: round(atr),
-    rangeATR2: atr > 0 ? round((closed.high - closed.low) / atr, 2) : null, // độ lớn nến so với ATR (Pine: na khi ATR = 0)
-    ...calcMacd4C(closedCandles),
     ...calcCisd(closedCandles),
-    ...calcRsiFan(closedCandles), // RSI/EMA/WMA và tín hiệu quạt mở
-    ...calcDayLevels(closedCandles), // PDH/PDL/NYH/NYL của phiên D1 trước
     ...calcLevels(closed.close, atr),
   };
 }

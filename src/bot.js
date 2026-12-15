@@ -1,38 +1,12 @@
 import { bot } from './outputs/telegram.js';
-import { getFFEvents } from './calendar/store.js';
-import { todayMessage, weekMessage, esc, hhmm } from './calendar/format.js';
+import { esc, hhmm } from './format.js';
 import { TELEGRAM_OWNER_ID, BRIDGE_SYMBOLS, TRADE_MAX_AGE_SEC } from './config.js';
 import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
 import { broadcast, listClients, log } from './bridge/tcp.js';
-import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR, getExpMin, setExpMin } from './settings.js';
-import { rangeNow } from './range/scheduler.js';
 import { cisdCommand } from './autotrade.js';
 
 const HTML = { parse_mode: 'HTML' };
-
-// Lệnh tải dữ liệu (có thể mất 15–30 s): chạy nền, KHÔNG await. grammY xử lý update tuần tự,
-// await ở đây thì lệnh trade gửi ngay sau đó phải chờ lệnh này xong.
-const slow = (logPrefix, build, failText) => (ctx) => {
-  (async () => {
-    try {
-      await ctx.reply(await build(), HTML);
-    } catch (err) {
-      console.error(logPrefix, err.message);
-      if (failText) await ctx.reply(failText).catch(() => {});
-    }
-  })();
-};
-
-const FF_FAIL = 'Chưa lấy được lịch ForexFactory, thử lại sau vài phút nhé.';
-bot.command('today', slow('Lệnh bot lỗi:', async () => todayMessage(await getFFEvents()), FF_FAIL));
-bot.command('week', slow('Lệnh bot lỗi:', async () => weekMessage(await getFFEvents()), FF_FAIL));
-
-// High/Low hôm qua, phiên NY hôm qua, tuần trước (bấm số để copy)
-bot.command('liq', slow('Lệnh /liq lỗi:', async () => formatLiqMessage(await getLiquidityLevels()), 'Chưa lấy được dữ liệu TradingView, thử lại sau nhé.'));
-
-// Biên độ ngày dự kiến của vàng (P25–P90, mốc Đỉnh/Đáy); rangeNow không throw
-bot.command('range', slow('Lệnh /range lỗi:', rangeNow));
 
 // ===== Bridge MT5: chỉ chủ bot, chỉ chat riêng =====
 const isOwner = (ctx) => ctx.chat?.type === 'private' && TELEGRAM_OWNER_ID && ctx.from?.id === TELEGRAM_OWNER_ID;
@@ -100,7 +74,7 @@ settingCommand('exp', {
   changed: (old, v) => `✅ Đã đổi thời hạn LIMIT mặc định: ${expText(old)} ➜ <b>${expText(v)}</b>`,
 });
 
-// Đăng ký sau các command để /today, /week, /ea không bị nuốt
+// Đăng ký sau các command để /cisd, /ea, /tpr, /exp không bị nuốt
 bot.on('message:text', async (ctx) => {
   if (!isOwner(ctx)) return;
   const text = ctx.message.text;
@@ -148,10 +122,6 @@ export function startBot() {
   // hiện menu lệnh trong Telegram
   bot.api
     .setMyCommands([
-      { command: 'today', description: 'Tin USD đỏ hôm nay' },
-      { command: 'week', description: 'Tin USD đỏ cả tuần' },
-      { command: 'liq', description: 'Level thanh khoản' },
-      { command: 'range', description: 'Biên độ ngày dự kiến của vàng' },
       { command: 'tpr', description: 'Xem/đổi RR' },
       { command: 'exp', description: 'Xem/đổi expired limit (phút)' },
       { command: 'cisd', description: 'Hẹn tự vào lệnh khi có CISD' },

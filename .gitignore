@@ -1,7 +1,7 @@
 # Dependencies
 node_modules/
 
-# Secrets (chứa TV_SESSION, TV_SIGNATURE)
+# Secrets (chứa token Telegram, khoá Exness API)
 .env
 .env.*
 !.env.example

@@ -1,12 +1,10 @@
-// Giờ theo múi giờ, dùng chung. Không import config.js để range/calc.js vẫn là hàm thuần.
+// Giờ theo múi giờ, dùng chung. Không import config.js.
 // Tạo Intl.DateTimeFormat rất tốn => mỗi múi giờ chỉ tạo 1 lần rồi dùng lại.
 export const NY_TZ = 'America/New_York';
 export const VN_TZ = 'Asia/Ho_Chi_Minh';
 
 const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const formatters = new Map();
-
-export const pad2 = (n) => String(n).padStart(2, '0');
 
 /** Ngày giờ của mốc `ms` (Unix ms hoặc Date) theo múi giờ `timeZone` (weekday: 0 = CN … 6 = T7) */
 export function zonedParts(ms, timeZone) {
@@ -37,6 +35,3 @@ export function zonedParts(ms, timeZone) {
     weekday: WEEKDAY[o.weekday],
   };
 }
-
-/** Khoá ngày dạng 2026-11-25 từ kết quả zonedParts */
-export const dateKey = (d) => `${d.year}-${pad2(d.month)}-${pad2(d.day)}`;

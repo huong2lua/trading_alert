@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-// Đọc/ghi các file trạng thái JSON trong data/ (cài đặt, hẹn /cisd, ngày gửi báo cáo biên độ, cache lịch FF)
+// Đọc/ghi các file trạng thái JSON trong data/ (cài đặt /tpr /exp, hẹn /cisd)
 
 /** Đọc file JSON. Chưa có file => fallback (không log); không đọc được hoặc file hỏng => cảnh báo rồi trả fallback */
 export function readJson(file, fallback = null) {
