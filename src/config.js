@@ -43,7 +43,7 @@ export const BRIDGE_HOST = '0.0.0.0';
 export const BRIDGE_PORT = 3002;
 export const BRIDGE_LOG = process.env.BRIDGE_LOG === '1'; // 1 = in log lệnh/kết nối EA (bật ở local, server bỏ)
 export const TP_R = 2; // TP lệnh /cisd = entry ± TP_R × khoảng cách SL (mặc định, đổi bằng /tpr)
-export const DEFAULT_RISK_USD = 25; // R mặc định của hẹn /cisd
+export const DEFAULT_RISK_USD = 1; // R mặc định của hẹn /cisd
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp
 // ===== Hẹn tự vào lệnh khi có CISD (/cisd, src/autotrade.js) =====
 export const ARM_DEFAULT_HOURS = 4; // hẹn không ghi thời hạn => tự hủy sau 4 giờ
