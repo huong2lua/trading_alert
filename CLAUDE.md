@@ -74,7 +74,7 @@ Other tunables (symbol, ATR length, CISD min series length, history size, watchd
 - **`/cisd` syntax**:
   - No argument lists the arms, the connected EA count, the candle source line (the last processed TradingView candle) and the syntax.
   - `off [buy|sell]` cancels. It is accepted even when the message is stale.
-  - `buy|sell <opts> [<level>] [R<usd>] [X<rr>] [EXP<min>] [<n>h] [@id]` arms. Options are `C`/`G`/`D`/`S` (or `CLOSE`/`GOOD`/`DEEP`/`RETEST`, combinable as `GD`, `GS`); `S` (Retest) is a LIMIT at `cisdLevel` with the Close order's SL, or the Deep order's SL when the level is beyond the Close SL (still invalid → not sent); each option is sent as its own order with its own R. `X<rr>` (e.g. `X3` = 1:3, `TP_R_MIN`–`TP_R_MAX`) sets that arm's TP RR; without it the arm uses `getTpR()` at fire time. `parseArm` is the pure parser.
+  - `buy|sell <opts> [<level>] [R<usd>] [X<rr>] [EXP<min>] [<n>h] [@id]` arms. Options are `C`/`G`/`D`/`S` (or `CLOSE`/`GOOD`/`DEEP`/`CISD`, `RETEST` still accepted as the old name of `S`, combinable as `GD`, `GS`); `S` (CISD) is a LIMIT at `cisdLevel` with the Close order's SL, or the Deep order's SL when the level is beyond the Close SL (still invalid → not sent); each option is sent as its own order with its own R. `X<rr>` (e.g. `X3` = 1:3, `TP_R_MIN`–`TP_R_MAX`) sets that arm's TP RR; without it the arm uses `getTpR()` at fire time. `parseArm` is the pure parser.
   - Arming is refused when the message is older than `TRADE_MAX_AGE_SEC`, as for trade commands.
 - **Arm lifecycle**:
   - There is one arm per side: BUY waits for a bullish CISD, SELL for a bearish one. A new arm replaces the old one on that side.
@@ -87,7 +87,7 @@ Other tunables (symbol, ATR length, CISD min series length, history size, watchd
   - `decide(arm, r, nowMs, tfSec, marketOpen)` (pure) returns `expire`, `wait`, `stale` or `fire`.
   - `stale` (no trade, arm kept, owner told why): the market is closed now (`isGoldMarketOpen`), or the candle closed more than `ARM_MAX_LAG_SEC` (120 s) before now (`r.time` + timeframe). Late candles (daily break, weekend, reconnect) are caught by the lag check; the market check is a second guard so no order is placed while the market is shut.
 - **Orders**:
-  - `armOrders(arm, r, tpR)` (pure) builds each option's text with `orderText(orderPlans(r, tpR)[side][opt], risk)` (for `S`: `retestPlan`, `makePlan(side, [r.cisdLevel], C.sl or D.sl, tpR)` from `src/orders.js`) plus ` EXP…`/` @id`, then runs it through `parseCommand`, so an auto order is exactly what a typed command would be, with TP from the arm's `x` or else `getTpR()`, and the default EXP from `getExpMin()` at fire time.
+  - `armOrders(arm, r, tpR)` (pure) builds each option's text with `orderText(orderPlans(r, tpR)[side][opt], risk)` (for `S`: `cisdLevelPlan`, `makePlan(side, [r.cisdLevel], C.sl or D.sl, tpR)` from `src/orders.js`) plus ` EXP…`/` @id`, then runs it through `parseCommand`, so an auto order is exactly what a typed command would be, with TP from the arm's `x` or else `getTpR()`, and the default EXP from `getExpMin()` at fire time.
   - The orders go `toEaLines` → `broadcast`, as for a typed command.
   - The owner gets one message per option with `orderKeyboard`, even when 0 EAs received it; the arm is still used up. Owner messages go through one promise chain so they arrive in order.
   - `[CISD]` log lines print only with `LOG=1`.
