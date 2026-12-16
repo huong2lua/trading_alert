@@ -11,6 +11,7 @@ import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from './orders.js'
 import { getTpR, getExpMin, validExp, normExp, EXP_MAX, validTpR, TP_R_MIN, TP_R_MAX } from './settings.js';
 import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
 import { broadcast, countClients, log } from './bridge/tcp.js';
+import { scheduleAutoBe } from './bridge/autobe.js';
 import { sendTelegram } from './outputs/telegram.js';
 import { esc, hhmm, ddmm } from './calendar/format.js';
 import { round } from './utils.js';
@@ -181,6 +182,7 @@ function fire(arm, r) {
     const sent = broadcast(lines, o.cmd.target ?? null);
     info(`${armTitle(arm)}: ${describe(o.cmd).replace(/\n/g, ' | ')} -> ${sent} EA`);
     log(JSON.stringify(lines));
+    if (sent > 0) scheduleAutoBe(o.cmd); // /autobe bật => N phút sau tự gửi BE
     const body = esc(describe(o.cmd));
     const noEa = o.cmd.target ? `Không có EA @${esc(o.cmd.target)} nào đang kết nối` : 'Không có EA nào đang kết nối';
     notify(

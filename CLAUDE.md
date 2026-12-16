@@ -15,6 +15,8 @@ A long-running Node.js (ESM) process that does the following around Telegram:
 
 6. **CISD auto-entry** (`src/autotrade.js`, `/cisd`): in a private chat the owner arms a one-shot trigger, e.g. `/cisd buy g`: when the next closed signal candle makes a bullish CISD, the bot sends the BUY Good order (the same text as the copy button) to the EAs and tells the owner. See "CISD auto-entry" under Architecture.
 
+7. **Auto BE** (`src/bridge/autobe.js`, `/autobe`): when on, every BUY/SELL order that reached at least one EA (typed or fired by `/cisd`) schedules a `BE` for the same pair and target `N` minutes later, sent exactly like a typed `BE`. See "Auto BE" under Architecture.
+
 
 Code comments, logs and user-facing messages are in Vietnamese. Keep them that way.
 
@@ -46,7 +48,7 @@ All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min
 **Shared helpers**
 - `src/time.js` (pure, does not import `config.js`): `zonedParts(ms, timeZone)` returns `{ year, month, day, hour, minute, second, weekday }` from one cached `Intl.DateTimeFormat` per time zone (creating a formatter is expensive, so never build one per call), plus `dateKey`, `pad2`, `NY_TZ`, `VN_TZ`.
 - `src/market.js`: `isGoldMarketOpen(ms)` (Sun 18:00 → Fri 17:00 New York, daily break 17:00–18:00, holidays not handled) and `staleWatchdog(staleMs, tickMs, onStale)` → `{ touch(), stop() }`. The watchdog only counts silence while the market is open (closed hours reset the count), and is used by both `session.js` and the range bot.
-- `src/storage.js`: every state file under `data/` (`settings.json`, `autotrade.json`, `range-state.json`, `ff-cache.json`) is read and written through it. `readJson(file, fallback)` returns `fallback` when the file is missing (silently) or unreadable/corrupt (with a warning). `writeJson(file, data, space)` writes `<file>.tmp` and renames it over the file, so a crash mid-write never leaves a truncated file; it throws on error and each caller decides whether to log or rethrow.
+- `src/storage.js`: every state file under `data/` (`settings.json`, `autotrade.json`, `autobe.json`, `range-state.json`, `ff-cache.json`) is read and written through it. `readJson(file, fallback)` returns `fallback` when the file is missing (silently) or unreadable/corrupt (with a warning). `writeJson(file, data, space)` writes `<file>.tmp` and renames it over the file, so a crash mid-write never leaves a truncated file; it throws on error and each caller decides whether to log or rethrow.
 
 **TradingView client** (`src/tradingview/`): the project's own copy of the parts of `@mathieuc/tradingview` v4.1.2 it needs (that library is no longer maintained and is not a dependency any more). Its only dependency is `ws`. Everything imports from `src/tradingview/index.js`.
 - `TradingViewClient` (`client.js`) is one WebSocket to `data.tradingview.com`, or `prodata.tradingview.com` when `credentials.server` is `prodata`. With `credentials` it first turns the `sessionid`/`sessionid_sign` cookies into an `auth_token` (`auth.js`, reads it from the chart page HTML); without them it connects anonymously. It answers heartbeats and fails with `CONNECTION_ERROR` after 60 s without data. When the socket closes it emits `close`, and every chart that was not closed on purpose emits `error` with code `DISCONNECTED`.
@@ -91,7 +93,7 @@ All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min
   - Row 1 holds the column labels. They line up with the price buttons, which text in the message cannot do. Each is a copy button for the closed candle (`LABEL_COPY`): Close copies `r.close`; Good copies the 6 levels as two lines, `buy: <lower0382> - … - <lower2000>` and `sell: <upper0382> - … - <upper2000>` (the old message's last two lines, about 130 characters, under Telegram's 256 limit); Deep copies `High: <high>, Low: <low>`.
   - Rows 2–3 hold the 6 order buttons, the BUY row above the SELL row. Each button's text is a `SIDE_ICON` dot (🟢 BUY, 🔴 SELL) followed by the first entry of its order rounded with `Math.round`; the copy string keeps exact prices. On M15 the columns are about 0.4 ATR apart, so the three numbers in a row almost always differ (none repeated over the last 3,000 candles); on M1 two adjacent buttons can show the same integer. The buttons have no `style` (no colour).
 
-**Runtime settings** (`src/settings.js`): `TP_R` in config is only the default. The owner changes it with `/tpr <value>` (0.5–10); it is persisted to `data/settings.json` and read via `getTpR()`. `/tpr` alone shows the current value. `/exp` works the same way for the default LIMIT expiry.
+**Runtime settings** (`src/settings.js`): `TP_R` in config is only the default. The owner changes it with `/tpr <value>` (0.5–10); it is persisted to `data/settings.json` and read via `getTpR()`. `/tpr` alone shows the current value. `/exp` works the same way for the default LIMIT expiry, and `/autobe` for the auto-BE delay (`autoBeMin`, 0 = off, initial value `AUTO_BE_MINUTES` in config).
 
 **Calendar** (`src/calendar/`)
 - `api.js`: fetches the FF this-week feed, keeps only `country === 'USD' && impact === 'High'`, and normalises times to UTC ISO strings. A row with an unparseable date is dropped on its own; the rest of the feed is kept.
@@ -133,3 +135,9 @@ All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min
   - The orders go `toEaLines` → `broadcast`, as for a typed command.
   - The owner gets one message per option with `orderKeyboard`, even when 0 EAs received it; the arm is still used up. Owner messages go through one promise chain so they arrive in order.
   - `[CISD]` log lines always print.
+
+**Auto BE** (`src/bridge/autobe.js`)
+- `/autobe` shows the state and the pending count; `/autobe <N>` (1–`AUTO_BE_MAX_MIN`) turns it on or changes N (pending jobs keep their old time); `/autobe off` or `0` turns it off and cancels every pending job. Persisted as `autoBeMin` in `data/settings.json`.
+- `scheduleAutoBe(cmd)` is called after `broadcast` when `cmd.kind === 'order'` and `sent > 0`: in `src/bot.js` (typed commands) and in `fire()` of `src/autotrade.js`. One job per order `{ id, sym, target, order, sentAt, due }`, due N minutes after sending. It never throws.
+- On time it builds `{ kind: 'BE', sym, target }` → `toEaLines` → `broadcast`, prints a `[AUTOBE]` line (always) and sends the owner a silent `🔒` message.
+- Jobs are kept in `data/autobe.json`, read once at import. Jobs already due at startup are sent `STARTUP_GRACE_MS` (30 s) after start so the EAs can reconnect first. A late BE is safe: the EA only moves open positions, skips when price is on the losing side and never moves SL backwards; an unfilled LIMIT is untouched.
