@@ -7,6 +7,7 @@ import path from 'node:path';
 import { TELEGRAM_CHAT_ID } from '../config.js';
 import { sendTelegram } from '../outputs/telegram.js';
 import { readJson, writeJson } from '../storage.js';
+import { log } from '../log.js';
 import { VN_TZ, dateKey, zonedParts } from '../time.js';
 import { createRangeService, rangeReport } from './index.js';
 import { reportText } from './message.js';
@@ -67,7 +68,7 @@ async function morningTick(svc) {
   try {
     if (await send(text)) {
       writeLastReport(key);
-      console.log(`[range] Đã gửi báo cáo sáng ${key}`);
+      log(`[range] Đã gửi báo cáo sáng ${key}`);
     } else {
       warn(`[range] Gửi báo cáo sáng ${key} thất bại (sẽ thử lại)`);
     }

@@ -2,6 +2,7 @@ import { TELEGRAM_OWNER_ID, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 import { getAutoBeMin } from '../settings.js';
 import { toEaLines, describe } from './command.js';
 import { broadcast, log } from './tcp.js';
+import { tagged } from '../log.js';
 import { sendTelegram } from '../outputs/telegram.js';
 import { esc, hhmm } from '../calendar/format.js';
 import { readJson, writeJson } from '../storage.js';
@@ -22,7 +23,7 @@ let pending = [];
 const timers = new Map(); // id -> timeout
 let seq = 0;
 
-const info = (...args) => console.log('[AUTOBE]', ...args); // hiếm => luôn in
+const info = tagged('[AUTOBE]'); // chỉ in khi LOG=1
 
 let outbox = Promise.resolve(); // tin báo chủ bot gửi lần lượt cho đúng thứ tự
 const notify = (text) => {

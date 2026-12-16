@@ -13,6 +13,7 @@ import { getCandles, watchCandles } from '../tradingview/index.js';
 import { SYMBOL, credentials, RECONNECT_DELAY_MS, RECONNECT_MAX_MS, STALE_TIMEOUT_MS, WATCHDOG_TICK_MS } from '../config.js';
 import { sleep } from '../utils.js';
 import { staleWatchdog } from '../market.js';
+import { log } from '../log.js';
 import { MIN_DAYS, buildState } from './calc.js';
 import { reportText, signalText, alertText, errorText } from './message.js';
 
@@ -111,7 +112,7 @@ export function createRangeService(opts = {}) {
       }
       watcher = null;
       if (!running) break;
-      console.log(`[range] Kết nối lại TradingView sau ${Math.round(delay / 1000)}s...`);
+      log(`[range] Kết nối lại TradingView sau ${Math.round(delay / 1000)}s...`);
       await sleep(delay);
       if (!connected) delay = Math.min(delay * 2, RECONNECT_MAX_MS);
     }

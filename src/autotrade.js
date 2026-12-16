@@ -13,6 +13,7 @@ import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/comma
 import { broadcast, countClients, log } from './bridge/tcp.js';
 import { scheduleAutoBe } from './bridge/autobe.js';
 import { sendTelegram } from './outputs/telegram.js';
+import { tagged } from './log.js';
 import { esc, hhmm, ddmm } from './calendar/format.js';
 import { round } from './utils.js';
 import { readJson, writeJson } from './storage.js';
@@ -39,7 +40,7 @@ const arms = { BUY: null, SELL: null };
 const timers = { BUY: null, SELL: null };
 let lastClose = null; // giá đóng nến gần nhất, để nhắc khi mức hẹn đã bị vượt sẵn (gõ nhầm)
 
-const info = (...args) => console.log('[CISD]', ...args); // hẹn/bắn/hết hạn hiếm => luôn in
+const info = tagged('[CISD]'); // chỉ in khi LOG=1
 const fmtTime = (ms) => `${hhmm(new Date(ms))} ${ddmm(new Date(ms))}`;
 const expText = (v) => (v > 0 ? `${v}p` : 'GTC');
 

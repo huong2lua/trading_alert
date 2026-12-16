@@ -5,6 +5,7 @@ import { startBot } from './bot.js';
 import { startCalendar } from './calendar/scheduler.js';
 import { startBridge } from './bridge/tcp.js';
 import { startRange } from './range/scheduler.js';
+import { log } from './log.js';
 
 startBot(); // nhận lệnh /today, /week
 startCalendar(); // bản tin 7h + báo trước 30 phút
@@ -16,7 +17,7 @@ let delay = RECONNECT_DELAY_MS;
 while (true) {
   const gotData = await runSession();
   if (gotData) delay = RECONNECT_DELAY_MS;
-  console.log(`Mất kết nối, thử lại sau ${delay / 1000}s...`);
+  log(`Mất kết nối, thử lại sau ${delay / 1000}s...`);
   await sleep(delay);
   if (!gotData) delay = Math.min(delay * 2, RECONNECT_MAX_MS);
 }

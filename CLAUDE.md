@@ -36,7 +36,7 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 - `CAL_DIGEST_CHAT_ID`, `CAL_ALERT_CHAT_ID`: optional. Both default to `TELEGRAM_CHAT_ID`.
 - `SOCKET_TOKEN`: the shared secret EAs send in HELLO. Without it the bridge does not start.
 - `TELEGRAM_OWNER_ID`: the only Telegram user whose private messages are treated as trade commands.
-- `BRIDGE_LOG`: optional. `1` prints the per-command and EA connect/disconnect `[BRIDGE]` logs (set it locally, leave it out on the server). Errors, warnings and the startup line always print.
+- `LOG`: optional. `1` prints the routine logs: per-command and EA connect/disconnect `[BRIDGE]`, `[CISD]`, `[AUTOBE]`, the reconnect lines and `[range] Đã gửi báo cáo sáng` (set it locally, leave it out on the server). Errors, warnings (`console.error`/`console.warn`) and the startup lines (`[range] Bot biên độ … đang chạy`, `[BRIDGE] Chờ EA tại …`, `TradingView: …`, `Loaded => …`, `Bot @… đang nhận lệnh`) always print. Routine logs go through `log`/`tagged(tag)` from `src/log.js`.
 - `RANGE_CHAT_ID` (default `TELEGRAM_CHAT_ID`), `RANGE_REPORT_TIME` (`HH:MM` VN time, default `07:00`, `off` disables) and `RANGE_ALERTS` (percentiles, default `50,90`, empty disables): optional, read by `src/range/scheduler.js` (`RANGE_CHAT_ID` also by `run.js --now`).
 
 All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min series length, history, calendar hours/intervals) are constants in `src/config.js`.
@@ -48,6 +48,7 @@ All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min
 **Shared helpers**
 - `src/time.js` (pure, does not import `config.js`): `zonedParts(ms, timeZone)` returns `{ year, month, day, hour, minute, second, weekday }` from one cached `Intl.DateTimeFormat` per time zone (creating a formatter is expensive, so never build one per call), plus `dateKey`, `pad2`, `NY_TZ`, `VN_TZ`.
 - `src/market.js`: `isGoldMarketOpen(ms)` (Sun 18:00 → Fri 17:00 New York, daily break 17:00–18:00, holidays not handled) and `staleWatchdog(staleMs, tickMs, onStale)` → `{ touch(), stop() }`. The watchdog only counts silence while the market is open (closed hours reset the count), and is used by both `session.js` and the range bot.
+- `src/log.js`: `log(...)` prints only when `LOG=1`; `tagged(tag)` returns such a logger with a prefix (`[BRIDGE]`, `[CISD]`, `[AUTOBE]`). Use it for routine logs; errors, warnings and startup lines call `console.*` directly.
 - `src/storage.js`: every state file under `data/` (`settings.json`, `autotrade.json`, `autobe.json`, `range-state.json`, `ff-cache.json`) is read and written through it. `readJson(file, fallback)` returns `fallback` when the file is missing (silently) or unreadable/corrupt (with a warning). `writeJson(file, data, space)` writes `<file>.tmp` and renames it over the file, so a crash mid-write never leaves a truncated file; it throws on error and each caller decides whether to log or rethrow.
 
 **TradingView client** (`src/tradingview/`): the project's own copy of the parts of `@mathieuc/tradingview` v4.1.2 it needs (that library is no longer maintained and is not a dependency any more). Its only dependency is `ws`. Everything imports from `src/tradingview/index.js`.
@@ -134,10 +135,10 @@ All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min
   - `armOrders(arm, r, tpR)` (pure) builds each option's text with `orderText(orderPlans(r, tpR)[side][opt], risk)` plus ` EXP…`/` @id`, then runs it through `parseCommand`. An auto order is therefore exactly what the copy button would paste, with TP from the arm's `x` if set, otherwise `getTpR()`, and the default EXP from `getExpMin()` at fire time.
   - The orders go `toEaLines` → `broadcast`, as for a typed command.
   - The owner gets one message per option with `orderKeyboard`, even when 0 EAs received it; the arm is still used up. Owner messages go through one promise chain so they arrive in order.
-  - `[CISD]` log lines always print.
+  - `[CISD]` log lines print only with `LOG=1`.
 
 **Auto BE** (`src/bridge/autobe.js`)
 - `/autobe` shows the state and the pending count; `/autobe <N>` (1–`AUTO_BE_MAX_MIN`) turns it on or changes N (pending jobs keep their old time); `/autobe off` or `0` turns it off and cancels every pending job. Persisted as `autoBeMin` in `data/settings.json`.
 - `scheduleAutoBe(cmd)` is called after `broadcast` when `cmd.kind === 'order'` and `sent > 0`: in `src/bot.js` (typed commands) and in `fire()` of `src/autotrade.js`. One job per order `{ id, sym, target, order, sentAt, due }`, due N minutes after sending. It never throws.
-- On time it builds `{ kind: 'BE', sym, target }` → `toEaLines` → `broadcast`, prints a `[AUTOBE]` line (always) and sends the owner a silent `🔒` message.
+- On time it builds `{ kind: 'BE', sym, target }` → `toEaLines` → `broadcast`, prints a `[AUTOBE]` line (with `LOG=1`) and sends the owner a silent `🔒` message.
 - Jobs are kept in `data/autobe.json`, read once at import. Jobs already due at startup are sent `STARTUP_GRACE_MS` (30 s) after start so the EAs can reconnect first. A late BE is safe: the EA only moves open positions, skips when price is on the losing side and never moves SL backwards; an unfilled LIMIT is untouched.

@@ -50,7 +50,7 @@ export const TELEGRAM_OWNER_ID = Number(process.env.TELEGRAM_OWNER_ID) || null; 
 export const TRADE_MAX_AGE_SEC = 60; // lệnh trade cũ hơn mức này (tin tồn lúc bot tắt) => không gửi EA
 export const BRIDGE_HOST = '0.0.0.0';
 export const BRIDGE_PORT = 3002;
-export const BRIDGE_LOG = process.env.BRIDGE_LOG === '1'; // 1 = in log lệnh/kết nối EA (bật ở local, server bỏ)
+export const LOG = process.env.LOG === '1'; // 1 = in log thường (lệnh, EA, CISD, AUTOBE, kết nối lại...); lỗi/cảnh báo/dòng khởi động luôn in
 export const TP_R = 2; // TP trên nút copy = entry ± TP_R × khoảng cách SL
 export const DEFAULT_RISK_USD = 25; // R ghi sẵn trên nút copy
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp

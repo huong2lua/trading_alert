@@ -1,8 +1,9 @@
 import net from 'node:net';
-import { SOCKET_TOKEN, BRIDGE_HOST, BRIDGE_PORT, BRIDGE_LOG } from '../config.js';
+import { SOCKET_TOKEN, BRIDGE_HOST, BRIDGE_PORT } from '../config.js';
+import { tagged } from '../log.js';
 
-// Log chi tiết (lệnh, kết nối/ngắt EA): chỉ in khi BRIDGE_LOG=1
-export const log = (...args) => BRIDGE_LOG && console.log('[BRIDGE]', ...args);
+// Log chi tiết (lệnh, kết nối/ngắt EA): chỉ in khi LOG=1
+export const log = tagged('[BRIDGE]');
 
 // TCP server cho EA MT5. Giao thức theo dòng (\n):
 //   EA -> server: {"type":"HELLO","token":"...","login":123,"server":"...","id":"B"} rồi PING định kỳ
