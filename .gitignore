@@ -1,7 +1,7 @@
 # Dependencies
 node_modules/
 
-# Secrets (chứa token Telegram, khoá Exness API)
+# Secrets (chứa token Telegram, cookie TradingView)
 .env
 .env.*
 !.env.example

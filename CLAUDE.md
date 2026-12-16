@@ -6,16 +6,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A long-running Node.js (ESM) process that does two things around Telegram:
 1. **Telegram → MT5 bridge**: the owner pastes a trade command into a private chat with the bot, and the bot pushes it over TCP to every connected MT5 EA (`mt5/ea.mq5`).
-2. **CISD auto-entry** (`src/autotrade.js`, `/cisd`): in a private chat the owner arms a one-shot trigger, e.g. `/cisd buy g`: when the next closed candle makes a bullish CISD, the bot sends the BUY Good order to the EAs and tells the owner. Candles come from the **Exness Trader API** (`src/exness/`, XAUUSD bid, `TIMEFRAME` minutes, default M15). See "CISD auto-entry" under Architecture.
+2. **CISD auto-entry** (`src/autotrade.js`, `/cisd`): in a private chat the owner arms a one-shot trigger, e.g. `/cisd buy g`: when the next closed candle makes a bullish CISD, the bot sends the BUY Good order to the EAs and tells the owner. Candles come from **TradingView** over WebSocket (`src/tradingview/`, `OANDA:XAUUSD`, `TIMEFRAME` minutes, default M15), used for nothing but `/cisd`. See "CISD auto-entry" under Architecture.
 
-Everything else that used to live here (M15 signal channel, USD calendar, `/liq`, daily range bot, the TradingView client) was removed; it is in git history (`develop` before branch `refactor/bridge-cisd`).
+3. **Auto BE** (`src/bridge/autobe.js`, `/autobe`): when on, every BUY/SELL order that reached at least one EA (typed or fired by `/cisd`) schedules a `BE` for the same pair and target `N` minutes later, sent exactly like a typed `BE`. See "Auto BE" under Architecture.
+
+Everything else that used to live here (M15 signal channel, USD calendar, `/liq`, daily range bot) was removed; it is in git history (`develop` before branch `refactor/bridge-cisd`).
 
 Code comments, logs and user-facing messages are in Vietnamese. Keep them that way.
 
 ## Commands
 
 - `npm start`: runs `node src/index.js` (needs a `.env`, see `.env.example`).
-- `node src/exness/check.js`: read-only check of the Exness config; prints the access point and the last 5 closed candles.
 - No build, lint or test framework is set up.
 
 ## Environment
@@ -24,27 +25,27 @@ Code comments, logs and user-facing messages are in Vietnamese. Keep them that w
 - `TELEGRAM_BOT_TOKEN` (required: `src/outputs/telegram.js` throws on import without it).
 - `TELEGRAM_OWNER_ID`: the only Telegram user whose private messages are treated as trade commands and `/cisd`; owner notifications go to this chat.
 - `SOCKET_TOKEN`: the shared secret EAs send in HELLO. Without it the bridge does not start.
-- `BRIDGE_LOG`: optional. `1` prints the per-command and EA connect/disconnect `[BRIDGE]` logs (set it locally, leave it out on the server). Errors, warnings and the startup line always print.
-- `TIMEFRAME`: candle minutes for `/cisd`, one of 1, 3, 5, 10, 15, 30, 60 (default 15). Anything else throws at startup (`EXNESS_TIMEFRAME` in config).
-- `EXNESS_GATEWAY_URL` (the host from the DNS field of Exness Key Management, not api.exness.com), `EXNESS_API_KEY`, `EXNESS_PRIVATE_KEY` (128 hex chars or PEM PKCS#8), `EXNESS_ACCOUNT_ID`, `EXNESS_INSTRUMENT` (default `XAUUSD`). Without all four required ones (`EXNESS_READY`) no candles are fetched: the bot and bridge still run, `/cisd` warns that arms will never fire.
+- `LOG`: optional. `1` prints the routine logs: per-command and EA connect/disconnect `[BRIDGE]`, `[CISD]`, `[AUTOBE]` and the TradingView reconnect line (set it locally, leave it out on the server). Errors, warnings (`console.error`/`console.warn`) and the startup lines (`[BRIDGE] Chờ EA tại …`, `TradingView: …`, `Loaded => …`, `Bot @… đang nhận lệnh`) always print. Routine logs go through `log`/`tagged(tag)` from `src/log.js`.
+- `TIMEFRAME`: TradingView timeframe for `/cisd` (default 15). Only minute values can be armed; with `D`, `W`… `/cisd` refuses.
+- `TV_SESSION`, `TV_SIGNATURE`: TradingView cookies `sessionid` / `sessionid_sign`. Without both the connection is anonymous. `TV_SERVER`: `data` (default, free account) or `prodata` (paid account; the wrong cluster gives "pro on free cluster").
 
-Other tunables (ATR length, CISD min series length, history size, candle fetch timing, arm hours, bridge pairs) are constants in `src/config.js`.
+Other tunables (symbol, ATR length, CISD min series length, history size, watchdog timing, arm hours, bridge pairs) are constants in `src/config.js`.
 
 ## Architecture
 
-`src/index.js` starts the Telegram bot (long polling) and the MT5 bridge. If `EXNESS_READY`, it then loops forever on `runSession()`, which resolves to `true` if it loaded history. After such a session it restarts after `RECONNECT_DELAY_MS` (5 s); after one that loaded nothing (bad key, network) the wait doubles up to `RECONNECT_MAX_MS` (60 s).
+`src/index.js` starts the Telegram bot (long polling) and the MT5 bridge. It then loops forever on `runSession()`, which resolves to `true` if the session received data. After such a session it reconnects after `RECONNECT_DELAY_MS` (5 s); after one that received nothing (bad login, blocked, network) the wait doubles up to `RECONNECT_MAX_MS` (60 s).
 
 **Shared helpers**
 - `src/time.js` (pure, does not import `config.js`): `zonedParts(ms, timeZone)` returns `{ year, month, day, hour, minute, second, weekday }` from one cached `Intl.DateTimeFormat` per time zone (creating a formatter is expensive, so never build one per call), plus `NY_TZ`, `VN_TZ`.
 - `src/format.js`: `esc` (HTML-escape any dynamic text sent with HTML parse mode), `hhmm`, `ddmm` (VN time, formatters built once).
-- `src/market.js`: `isGoldMarketOpen(ms)` (Sun 18:00 → Fri 17:00 New York, daily break 17:00–18:00, holidays not handled).
-- `src/storage.js`: every state file under `data/` (`settings.json`, `autotrade.json`) is read and written through it. `readJson(file, fallback)` returns `fallback` when the file is missing (silently) or unreadable/corrupt (with a warning). `writeJson(file, data, space)` writes `<file>.tmp` and renames it over the file, so a crash mid-write never leaves a truncated file; it throws on error and each caller decides whether to log or rethrow.
+- `src/market.js`: `isGoldMarketOpen(ms)` (Sun 18:00 → Fri 17:00 New York, daily break 17:00–18:00, holidays not handled), and `staleWatchdog(staleMs, tickMs, onStale)`, which calls `onStale` after `staleMs` with no `touch()` while the market is open.
+- `src/log.js`: `log(...)` prints only when `LOG=1`; `tagged(tag)` returns such a logger with a prefix (`[BRIDGE]`, `[CISD]`, `[AUTOBE]`). Use it for routine logs; errors, warnings and startup lines call `console.*` directly.
+- `src/storage.js`: every state file under `data/` (`settings.json`, `autotrade.json`, `autobe.json`) is read and written through it. `readJson(file, fallback)` returns `fallback` when the file is missing (silently) or unreadable/corrupt (with a warning). `writeJson(file, data, space)` writes `<file>.tmp` and renames it over the file, so a crash mid-write never leaves a truncated file; it throws on error and each caller decides whether to log or rethrow.
 
-**Exness candle source** (`src/exness/`, taken from branch `feat/exness`, candle reading only)
-- `signer.js`: Ed25519 request signing (headers `EXN-API-KEY`, `EXN-IDEMPOTENCY-KEY` (empty for GET), `EXN-TIMESTAMP`, `EXN-SIGN-VERSION: 1`, `EXN-DATA`, `EXN-SIGN`).
-- `client.js`: `ExnessClient` (GET only) and the shared `getClient()`. Discovery `GET {gateway}/v1/trading/access-point?account_id=…` is cached; every other request goes to that access point. `get()` retries once after 1.1 s on HTTP 429. `getClosedCandles({ instrument, timeframe, tfMs, from, to })` returns closed candles in `[from, to)`, oldest first, `time` in ms, prices rounded to 3 decimals.
-- Verified against the live API (2026-11-30): `from`/`to` **must be ISO 8601 strings** (epoch → error 3004); the API also returns the forming candle even though `to` is exclusive, so `getClosedCandles` filters it out; at most 1000 candles per request; candles are limited to 2 req/s; candle `time` is the open time. Exness bid candles differ from OANDA by a few cents, so ATR/levels match the Exness MT5 chart, not TradingView.
-- `src/session.js` `runSession()`: loads `HISTORY` (500) closed candles by fetching backwards in `HISTORY_CHUNK_MS` chunks (7 days on M15, `900 × TF` on small timeframes to stay under 1000 per request; at most `MAX_HISTORY_CHUNKS`) and does not analyse them. It then sleeps until each candle boundary + `CANDLE_DELAY_MS`, skips boundaries whose candle opened while the market was closed (no API calls at weekends or in the daily break), fetches every candle after the last one held (back-fill, window capped at one chunk), retries up to `CANDLE_RETRIES` until the just-closed candle appears, and calls `onClosedCandle(analyzeClosedCandle(candles))` only when the last candle is the one that just closed (back-filled older candles are only recorded). Candles are converted to `{ time (Unix seconds, open time), open, high, low, close }`. It never rejects; it resolves after a history-load failure or `MAX_FETCH_ERRORS` consecutive fetch errors.
+**TradingView candle source** (`src/tradingview/`, trimmed from @mathieuc/tradingview v4.1.2, needs `ws`)
+- Unofficial chart WebSocket protocol: `auth.js` (cookies → auth_token), `client.js` (`TradingViewClient`, one socket), `chart.js` (`ChartSession`: one symbol + timeframe, `candles`, `lastCandle`, `candleCount`, `setMarket(symbol, { timeframe, count, maxBars })`), `protocol.js`, `emitter.js`, `errors.js`.
+- `src/session.js` `runSession()`: one connection, `setMarket(SYMBOL, { timeframe: TIMEFRAME, count: HISTORY, maxBars: HISTORY })` so a connection alive for weeks still keeps only 500 candles. On every `update` it reads only the last (forming) candle; when its `time` changes, the previous candle has just closed and it calls `onClosedCandle(analyzeClosedCandle(chart.candles.slice(0, -1)))`. The first update only records the forming candle. Any chart error, or `STALE_TIMEOUT_MS` (20 min) without updates while the market is open (`staleWatchdog`), closes the client. It never rejects and resolves to whether data arrived.
+- A candle is only detected when the next one opens, so the 16:45 NY candle is reported at 18:00 and Friday's last candle on Sunday; `ARM_MAX_LAG_SEC` keeps those from firing.
 - `analyze.js`: one flat result: `time`, `open`/`high`/`low`/`close`, `atr`, `cisd`/`cisdLevel`, `upper0382…upper2000` / `lower0382…lower2000`.
 - `indicators/atr.js` `calcLevels` builds the level keys as `close ± m*ATR` for m in `[0.382, 0.5, 0.618, 0.786, 1, 2]`, zero-padded to 4 digits. `orderPlans` in `src/orders.js` reads these keys by name, so renaming a level breaks `/cisd` orders.
 - `indicators/cisd.js` `calcCisd` checks the closed candle for a pure CISD (no liquidity sweep required).
@@ -55,7 +56,7 @@ Other tunables (ATR length, CISD min series length, history size, candle fetch t
 
 **Telegram** (`outputs/telegram.js`): one shared grammY `bot` instance with the auto-retry plugin, and `sendTelegram(text, { chatId, replyMarkup, silent })`, which always uses HTML parse mode and swallows errors (returns `null`).
 
-**Runtime settings** (`src/settings.js`): `TP_R` in config is only the default. The owner changes it with `/tpr <value>` (0.5–10); it is persisted to `data/settings.json` and read via `getTpR()` (TP of `/cisd` orders). `/tpr` alone shows the current value. `/exp` works the same way for the default LIMIT expiry.
+**Runtime settings** (`src/settings.js`): `TP_R` in config is only the default. The owner changes it with `/tpr <value>` (0.5–10); it is persisted to `data/settings.json` and read via `getTpR()` (TP of `/cisd` orders). `/tpr` alone shows the current value. `/exp` works the same way for the default LIMIT expiry, and `/autobe` for the auto-BE delay (`autoBeMin`, 0 = off, initial value `AUTO_BE_MINUTES` in config).
 
 **Bridge MT5** (`src/bridge/`, `mt5/ea.mq5`)
 - **Command syntax** (case-insensitive): `BUY|SELL <entry>[-<entry2>] SL <p> TP <p> R<usd> [EXP<min>]`, `SL <p>`, `TP <p>`, `BE`, `CANCEL`, `CLOSE [BUY|SELL]`. Any command may start with a pair prefix (`BTC BUY …`, `EU SL 1.083`, `BTC CLOSE`). The pairs and aliases are listed in `BRIDGE_SYMBOLS` in `src/config.js`. Without a prefix the pair is `BRIDGE_DEFAULT_SYMBOL` (gold). The special prefix `ALL` (`ALL CLOSE [BUY|SELL]`, `ALL CANCEL`, `ALL BE`) acts on every pair on the account; other commands with `ALL` are rejected. It is sent as `sym:"ALL"`, and `ALL BE` carries `bases` plus a flat `off_<PAIR>` key per pair so the EA picks each position's offset (positions on unknown pairs are skipped). Any command may also end with a target suffix `@<id>` (`BUY … R25 @B`, `ALL CLOSE @B`): `parseCommand` returns it as `target`, and only EAs whose `EA_ID` input (sent as `id` in HELLO) or account login equals it receive the command. Without a suffix every EA receives it. The copy buttons from `orderKeyboard` carry the same suffix. Every EA line carries `sym` (the standard name, e.g. `BTCUSD`), and `BE` also carries `offset` (that pair's `beOffset`). For pairs other than gold, the copy buttons from `orderKeyboard` carry the prefix. With two entries, R is split equally. `EXP` is the LIMIT expiry in minutes (0 = GTC, max 10080). If omitted, the server fills in the default from `getExpMin()`, which the owner changes with `/exp <min>` (persisted in `data/settings.json`, initial value `LIMIT_EXPIRY_MINUTES` in config). The EA has no expiry input of its own. The syntax is defined in `command.js` (`parseCommand`); `orderText` in `src/orders.js` produces strings in this same syntax, so the two must stay in sync.
@@ -71,9 +72,9 @@ Other tunables (ATR length, CISD min series length, history size, candle fetch t
 
 **CISD auto-entry** (`src/autotrade.js`)
 - **`/cisd` syntax**:
-  - No argument lists the arms, the connected EA count, the candle source line (missing Exness config, or the last processed Exness candle) and the syntax.
+  - No argument lists the arms, the connected EA count, the candle source line (the last processed TradingView candle) and the syntax.
   - `off [buy|sell]` cancels. It is accepted even when the message is stale.
-  - `buy|sell <opts> [<level>] [R<usd>] [EXP<min>] [<n>h] [@id]` arms. Options are `C`/`G`/`D` (or `CLOSE`/`GOOD`/`DEEP`, combinable as `GD`); each option is sent as its own order with its own R. `parseArm` is the pure parser.
+  - `buy|sell <opts> [<level>] [R<usd>] [X<rr>] [EXP<min>] [<n>h] [@id]` arms. Options are `C`/`G`/`D` (or `CLOSE`/`GOOD`/`DEEP`, combinable as `GD`); each option is sent as its own order with its own R. `X<rr>` (e.g. `X3` = 1:3, `TP_R_MIN`–`TP_R_MAX`) sets that arm's TP RR; without it the arm uses `getTpR()` at fire time. `parseArm` is the pure parser.
   - Arming is refused when the message is older than `TRADE_MAX_AGE_SEC`, as for trade commands.
 - **Arm lifecycle**:
   - There is one arm per side: BUY waits for a bullish CISD, SELL for a bearish one. A new arm replaces the old one on that side.
@@ -84,9 +85,15 @@ Other tunables (ATR length, CISD min series length, history size, candle fetch t
 - **Per closed candle**:
   - `session.js` calls `onClosedCandle(result)`. It never throws.
   - `decide(arm, r, nowMs, tfSec, marketOpen)` (pure) returns `expire`, `wait`, `stale` or `fire`.
-  - `stale` (no trade, arm kept, owner told why): the market is closed now (`isGoldMarketOpen`), or the candle closed more than `ARM_MAX_LAG_SEC` (120 s) before now (`r.time` + timeframe). Candles are fetched by the clock, so the 16:45 NY candle is processed at 17:00 (daily break) and Friday's last candle after the weekly close; the market check keeps those from placing orders while the market is shut.
+  - `stale` (no trade, arm kept, owner told why): the market is closed now (`isGoldMarketOpen`), or the candle closed more than `ARM_MAX_LAG_SEC` (120 s) before now (`r.time` + timeframe). Late candles (daily break, weekend, reconnect) are caught by the lag check; the market check is a second guard so no order is placed while the market is shut.
 - **Orders**:
-  - `armOrders(arm, r, tpR)` (pure) builds each option's text with `orderText(orderPlans(r, tpR)[side][opt], risk)` plus ` EXP…`/` @id`, then runs it through `parseCommand`, so an auto order is exactly what a typed command would be, with TP from `getTpR()` and the default EXP from `getExpMin()` at fire time.
+  - `armOrders(arm, r, tpR)` (pure) builds each option's text with `orderText(orderPlans(r, tpR)[side][opt], risk)` plus ` EXP…`/` @id`, then runs it through `parseCommand`, so an auto order is exactly what a typed command would be, with TP from the arm's `x` or else `getTpR()`, and the default EXP from `getExpMin()` at fire time.
   - The orders go `toEaLines` → `broadcast`, as for a typed command.
   - The owner gets one message per option with `orderKeyboard`, even when 0 EAs received it; the arm is still used up. Owner messages go through one promise chain so they arrive in order.
-  - `[CISD]` log lines always print.
+  - `[CISD]` log lines print only with `LOG=1`.
+
+**Auto BE** (`src/bridge/autobe.js`)
+- `/autobe` shows the state and the pending count; `/autobe <N>` (1–`AUTO_BE_MAX_MIN`) turns it on or changes N (pending jobs keep their old time); `/autobe off` or `0` turns it off and cancels every pending job. Persisted as `autoBeMin` in `data/settings.json`.
+- `scheduleAutoBe(cmd)` is called after `broadcast` when `cmd.kind === 'order'` and `sent > 0`: in `src/bot.js` (typed commands) and in `fire()` of `src/autotrade.js`. One job per order `{ id, sym, target, order, sentAt, due }`, due N minutes after sending. It never throws.
+- On time it builds `{ kind: 'BE', sym, target }` → `toEaLines` → `broadcast`, prints a `[AUTOBE]` line (with `LOG=1`) and sends the owner a silent `🔒` message.
+- Jobs are kept in `data/autobe.json`, read once at import. Jobs already due at startup are sent `STARTUP_GRACE_MS` (30 s) after start so the EAs can reconnect first. A late BE is safe: the EA only moves open positions, skips when price is on the losing side and never moves SL backwards; an unfilled LIMIT is untouched.

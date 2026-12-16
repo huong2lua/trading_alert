@@ -1,39 +1,29 @@
 import 'dotenv/config';
 
-export const TIMEFRAME = process.env.TIMEFRAME || '15'; // khung nến /cisd, số phút
+export const TIMEFRAME = process.env.TIMEFRAME || '15'; // khung nến /cisd, số phút (D, W... thì /cisd không hẹn được)
 export const ATR_LEN = 14;
 export const MIN_SERIES_LEN = 2; // CISD: số nến tối thiểu của 1 chuỗi. Đặt 2 để bỏ các chuỗi chỉ có 1 nến, 1 = như cũ
 export const HISTORY = 500; // số nến đã đóng giữ để tính ATR/CISD
 export const RECONNECT_DELAY_MS = 5000;
 export const RECONNECT_MAX_MS = 60_000; // lỗi liên tục => giãn dần thời gian thử lại tới mức này
 // Giờ giao dịch vàng (giờ America/New_York, tự theo DST): mở CN 18:00 → T6 17:00, nghỉ hằng ngày 17:00–18:00.
-// Lúc đóng cửa không lấy nến, và /cisd không tự vào lệnh
+// Lúc đóng cửa watchdog không tính im lặng, và /cisd không tự vào lệnh
 export const MARKET_CLOSE_HOUR_NY = 17;
 export const MARKET_OPEN_HOUR_NY = 18;
 export const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 
-// ===== Nguồn nến /cisd: Exness Trader API (src/exness/) =====
-export const EXNESS_GATEWAY_URL = process.env.EXNESS_GATEWAY_URL;
-export const EXNESS_API_KEY = process.env.EXNESS_API_KEY;
-export const EXNESS_PRIVATE_KEY = process.env.EXNESS_PRIVATE_KEY;
-export const EXNESS_ACCOUNT_ID = process.env.EXNESS_ACCOUNT_ID;
-export const EXNESS_INSTRUMENT = process.env.EXNESS_INSTRUMENT || 'XAUUSD';
-// Thiếu 1 trong 4 biến => không lấy nến (bridge vẫn chạy, hẹn /cisd không bao giờ bắn)
-export const EXNESS_READY = Boolean(EXNESS_GATEWAY_URL && EXNESS_API_KEY && EXNESS_PRIVATE_KEY && EXNESS_ACCOUNT_ID);
-// TIMEFRAME (phút) -> timeframe của API
-const EXNESS_TIMEFRAMES = { 1: 'M1', 3: 'M3', 5: 'M5', 10: 'M10', 15: 'M15', 30: 'M30', 60: 'H1' };
-export const EXNESS_TIMEFRAME = EXNESS_TIMEFRAMES[TIMEFRAME];
-if (!EXNESS_TIMEFRAME) {
-  throw new Error(`TIMEFRAME="${TIMEFRAME}" không hỗ trợ (dùng: ${Object.keys(EXNESS_TIMEFRAMES).join(', ')})`);
-}
-export const TF_MS = Number(TIMEFRAME) * 60_000;
-// Độ rộng mỗi lần lấy nến: 7 ngày M15 đã chạy thật; API cho tối đa 1000 nến/request => khung nhỏ thì hẹp lại
-export const HISTORY_CHUNK_MS = Math.min(7 * 24 * 3600_000, 900 * TF_MS);
-export const MAX_HISTORY_CHUNKS = 4; // lấy lùi tối đa bấy nhiêu khúc để đủ HISTORY nến (chặn vòng lặp khi nghỉ lễ dài)
-export const CANDLE_DELAY_MS = 3000; // đợi sau mốc đóng nến cho server chốt dữ liệu
-export const CANDLE_RETRIES = 5; // chưa có nến vừa đóng thì thử lại tối đa bấy nhiêu lần
-export const CANDLE_RETRY_MS = 2000;
-export const MAX_FETCH_ERRORS = 3; // lỗi liên tiếp bấy nhiêu lần => kết thúc phiên, nạp lại lịch sử
+// ===== Nguồn nến /cisd: TradingView (src/tradingview/, WebSocket) =====
+export const SYMBOL = 'OANDA:XAUUSD';
+export const STALE_TIMEOUT_MS = 20 * 60_000; // quá lâu không có update => coi như kết nối treo, kết nối lại
+export const WATCHDOG_TICK_MS = 60_000;
+// Cụm server WebSocket: 'data' cho tài khoản miễn phí, 'prodata' cho tài khoản trả phí (Essential trở lên).
+// Sai cụm thì TradingView trả lỗi "pro on free cluster". Thiếu TV_SESSION/TV_SIGNATURE => ẩn danh
+const TV_SERVERS = ['data', 'prodata'];
+const tvServer = process.env.TV_SERVER || 'data';
+if (!TV_SERVERS.includes(tvServer)) console.warn(`TV_SERVER="${tvServer}" không hợp lệ (data | prodata), dùng data`);
+export const credentials = process.env.TV_SESSION && process.env.TV_SIGNATURE
+  ? { session: process.env.TV_SESSION, signature: process.env.TV_SIGNATURE, server: TV_SERVERS.includes(tvServer) ? tvServer : 'data' }
+  : undefined;
 
 // ===== Bridge Telegram -> MT5 (EA kết nối TCP tới process này) =====
 export const SOCKET_TOKEN = process.env.SOCKET_TOKEN; // thiếu => không bật bridge
@@ -41,14 +31,16 @@ export const TELEGRAM_OWNER_ID = Number(process.env.TELEGRAM_OWNER_ID) || null; 
 export const TRADE_MAX_AGE_SEC = 60; // lệnh trade cũ hơn mức này (tin tồn lúc bot tắt) => không gửi EA
 export const BRIDGE_HOST = '0.0.0.0';
 export const BRIDGE_PORT = 3002;
-export const BRIDGE_LOG = process.env.BRIDGE_LOG === '1'; // 1 = in log lệnh/kết nối EA (bật ở local, server bỏ)
+export const LOG = process.env.LOG === '1'; // 1 = in log thường (lệnh, EA, CISD, AUTOBE, kết nối lại...); lỗi/cảnh báo/dòng khởi động luôn in
 export const TP_R = 2; // TP lệnh /cisd = entry ± TP_R × khoảng cách SL (mặc định, đổi bằng /tpr)
 export const DEFAULT_RISK_USD = 1; // R mặc định của hẹn /cisd
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp
+export const AUTO_BE_MINUTES = 0; // tự gửi BE sau N phút kể từ mỗi lệnh vào (0 = tắt), đổi bằng /autobe
+export const AUTO_BE_MAX_MIN = 1440;
 // ===== Hẹn tự vào lệnh khi có CISD (/cisd, src/autotrade.js) =====
 export const ARM_DEFAULT_HOURS = 4; // hẹn không ghi thời hạn => tự hủy sau 4 giờ
 export const ARM_MAX_HOURS = 8;
-export const ARM_MAX_LAG_SEC = 120; // nến đóng quá lâu mới được xử lý (lỗi API, thử lại lâu) => không tự vào lệnh
+export const ARM_MAX_LAG_SEC = 120; // nến đóng quá lâu mới được báo (nghỉ phiên, cuối tuần, mất kết nối) => không tự vào lệnh
 // ===== Bridge: các cặp được phép bắn lệnh =====
 // Lệnh có tiền tố cặp: "BTC BUY 95000 SL 94200 R25", "EU SL 1.0830". Không ghi => BRIDGE_DEFAULT_SYMBOL.
 // key = tên gửi EA (EA tự dò hậu tố broker: BTCUSDm, EURUSD.c, ...). digits: làm tròn nút copy. beOffset: đơn vị giá.
