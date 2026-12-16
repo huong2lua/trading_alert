@@ -157,18 +157,18 @@ export function decide(arm, r, nowMs, tfSec = TF_SEC) {
   return { action: lagSec <= ARM_MAX_LAG_SEC ? 'fire' : 'stale', reached, lagSec }; // tfSec null => NaN => stale
 }
 
-/**
- * Lệnh của từng kiểu entry trong hẹn, tính từ nến r với TP = tpR × khoảng SL (thuần). Chuỗi lệnh giống hệt nút copy dưới tin
- * (orderPlans/orderText với R, EXP, @id của hẹn) rồi qua parseCommand: SL/TP sai phía => error, không gửi.
- * S (Retest): entry = mức CISD (r.cisdLevel), SL như Close; mức CISD nằm ngoài SL Close thì lấy SL Deep.
- * Trả [{ opt, text, cmd } | { opt, text, error }].
- */
 // S: LIMIT tại mức CISD, SL của Close; mức CISD nằm ngoài SL đó (BUY: ≤ SL) thì SL của Deep
 function retestPlan(side, level, plans, tpR) {
   const beyond = (sl) => (side === 'BUY' ? level <= sl : level >= sl);
   return makePlan(side, [level], beyond(plans.C.sl) ? plans.D.sl : plans.C.sl, tpR);
 }
 
+/**
+ * Lệnh của từng kiểu entry trong hẹn, tính từ nến r với TP = tpR × khoảng SL (thuần). Chuỗi lệnh giống hệt nút copy dưới tin
+ * (orderPlans/orderText với R, EXP, @id của hẹn) rồi qua parseCommand: SL/TP sai phía => error, không gửi.
+ * S (Retest): entry = mức CISD (r.cisdLevel), SL như Close; mức CISD nằm ngoài SL Close thì lấy SL Deep.
+ * Trả [{ opt, text, cmd } | { opt, text, error }].
+ */
 export function armOrders(arm, r, tpR) {
   const plans = orderPlans(r, tpR)[arm.side];
   return arm.opts.map((opt) => {
