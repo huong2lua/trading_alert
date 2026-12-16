@@ -14,11 +14,14 @@ export const SIDES = ['BUY', 'SELL'];
  * - TP = entry đầu ± tpR × khoảng cách tới SL.
  * Trả về { BUY: { C, G, D }, SELL: { C, G, D } }, mỗi lệnh { side, entries, sl, tp }.
  */
+// 1 lệnh { side, entries, sl, tp } với TP = entry đầu ± tpR × khoảng cách tới SL
+export function makePlan(side, entries, sl, tpR) {
+  const e = entries[0];
+  return { side, entries, sl, tp: round(side === 'BUY' ? e + tpR * (e - sl) : e - tpR * (sl - e)) };
+}
+
 export function orderPlans(r, tpR) {
-  const plan = (side, entries, sl) => {
-    const e = entries[0];
-    return { side, entries, sl, tp: round(side === 'BUY' ? e + tpR * (e - sl) : e - tpR * (sl - e)) };
-  };
+  const plan = (side, entries, sl) => makePlan(side, entries, sl, tpR);
   const stopBuy = Math.min(r.lower1000, r.low);
   const stopSell = Math.max(r.upper1000, r.high);
   return {

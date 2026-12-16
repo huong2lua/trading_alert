@@ -119,7 +119,7 @@ All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min
 - **`/cisd` syntax**:
   - No argument lists the arms, the connected EA count and the syntax.
   - `off [buy|sell]` cancels. It is accepted even when the message is stale.
-  - `buy|sell <opts> [<level>] [R<usd>] [X<rr>] [EXP<min>] [<n>h] [@id]` arms. `X<rr>` sets this arm's TP RR (`x3` = 1:3, same 0.5–10 range as `/tpr`); without it the TP follows `getTpR()` at fire time. Options are `C`/`G`/`D` (or `CLOSE`/`GOOD`/`DEEP`, combinable as `GD`); each option is sent as its own order with its own R. `parseArm` is the pure parser.
+  - `buy|sell <opts> [<level>] [R<usd>] [X<rr>] [EXP<min>] [<n>h] [@id]` arms. `X<rr>` sets this arm's TP RR (`x3` = 1:3, same 0.5–10 range as `/tpr`); without it the TP follows `getTpR()` at fire time. Options are `C`/`G`/`D`/`S` (or `CLOSE`/`GOOD`/`DEEP`/`RETEST`, combinable as `GD`, `GS`); `S` (Retest, arm only, not on the M15 copy buttons) is a LIMIT at `cisdLevel` with the Close order's SL (`makePlan` in `src/orders.js`), or the Deep order's SL when the level is beyond the Close SL (still invalid → not sent); each option is sent as its own order with its own R. `parseArm` is the pure parser.
   - Arming is refused when the message is older than `TRADE_MAX_AGE_SEC`, as for trade commands, and when `TIMEFRAME` is not a number of minutes.
 - **Arm lifecycle**:
   - There is one arm per side: BUY waits for a bullish CISD, SELL for a bearish one. A new arm replaces the old one on that side.
@@ -132,7 +132,7 @@ All tunables (symbol, timeframe, ATR/MACD lengths, RSI/EMA/WMA lengths, CISD min
   - `decide(arm, r, nowMs)` (pure) returns `expire`, `wait`, `stale` or `fire`.
   - A signal on a candle that closed more than `ARM_MAX_LAG_SEC` (120 s) before `now` (`r.time` + timeframe) is `stale` and does not trade. This covers the 16:45 NY candle reported at 18:00, Friday's last candle reported on Sunday, and data after a disconnect. The arm is kept and the owner is told.
 - **Orders**:
-  - `armOrders(arm, r, tpR)` (pure) builds each option's text with `orderText(orderPlans(r, tpR)[side][opt], risk)` plus ` EXP…`/` @id`, then runs it through `parseCommand`. An auto order is therefore exactly what the copy button would paste, with TP from the arm's `x` if set, otherwise `getTpR()`, and the default EXP from `getExpMin()` at fire time.
+  - `armOrders(arm, r, tpR)` (pure) builds each option's text with `orderText(orderPlans(r, tpR)[side][opt], risk)` (for `S`: `retestPlan`, `makePlan(side, [r.cisdLevel], C.sl or D.sl, tpR)`) plus ` EXP…`/` @id`, then runs it through `parseCommand`. An auto order is therefore exactly what the copy button would paste, with TP from the arm's `x` if set, otherwise `getTpR()`, and the default EXP from `getExpMin()` at fire time.
   - The orders go `toEaLines` → `broadcast`, as for a typed command.
   - The owner gets one message per option with `orderKeyboard`, even when 0 EAs received it; the arm is still used up. Owner messages go through one promise chain so they arrive in order.
   - `[CISD]` log lines print only with `LOG=1`.

@@ -7,7 +7,7 @@ import {
   ARM_MAX_HOURS,
   ARM_MAX_LAG_SEC,
 } from './config.js';
-import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from './orders.js';
+import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText, makePlan } from './orders.js';
 import { getTpR, getExpMin, validExp, normExp, EXP_MAX, validTpR, TP_R_MIN, TP_R_MAX } from './settings.js';
 import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
 import { broadcast, countClients, log } from './bridge/tcp.js';
@@ -32,7 +32,10 @@ const TF_LABEL = `M${TIMEFRAME}`;
 const CISD_NAME = { BUY: 'CISD TĂNG', SELL: 'CISD GIẢM' };
 const LEVEL_OP = { BUY: '≤', SELL: '≥' }; // BUY: giá phải xuống chạm mức, SELL: lên chạm mức
 const NUM_RE = /^\d+(?:\.\d+)?$/;
-const OPT_WORD = { CLOSE: 'C', GOOD: 'G', DEEP: 'D' };
+// Hẹn có thêm S = Retest: LIMIT đúng mức CISD, SL như Close (không có trên nút copy dưới tin M15)
+const ARM_OPTIONS = [...OPTIONS, 'S'];
+const ARM_OPTION_NAME = { ...OPTION_NAME, S: 'Retest' };
+const OPT_WORD = { CLOSE: 'C', GOOD: 'G', DEEP: 'D', RETEST: 'S' };
 
 // arm = { side, opts, risk, exp, x, target, level, reached, until }
 // exp null = LIMIT hết hạn theo /exp lúc gửi; x = RR của TP (null = theo /tpr lúc gửi); target null = mọi EA; level null => reached luôn true
@@ -45,7 +48,7 @@ const fmtTime = (ms) => `${hhmm(new Date(ms))} ${ddmm(new Date(ms))}`;
 const expText = (v) => (v > 0 ? `${v}p` : 'GTC');
 
 // "CISD TĂNG M15 ➜ BUY Good + Deep"
-const armTitle = (a) => `${CISD_NAME[a.side]} ${TF_LABEL} ➜ ${a.side} ${a.opts.map((o) => OPTION_NAME[o]).join(' + ')}`;
+const armTitle = (a) => `${CISD_NAME[a.side]} ${TF_LABEL} ➜ ${a.side} ${a.opts.map((o) => ARM_OPTION_NAME[o]).join(' + ')}`;
 
 // Tin riêng cho chủ bot, xếp hàng gửi lần lượt để đúng thứ tự (sendTelegram không throw => chuỗi không bao giờ đứt).
 // Không có TELEGRAM_OWNER_ID thì bỏ
@@ -106,7 +109,7 @@ export function parseArm(raw) {
     let key;
     let val;
     if (OPT_WORD[t]) opts.add(OPT_WORD[t]);
-    else if (/^[CGD]+$/.test(t)) for (const o of t) opts.add(o); // G, GD, CGD
+    else if (/^[CGDS]+$/.test(t)) for (const o of t) opts.add(o); // G, GD, CGD, GS
     else if ((m = t.match(/^R(\d+(?:\.\d+)?)$/))) [key, val] = ['risk', Number(m[1])];
     else if ((m = t.match(/^X(\d+(?:\.\d+)?)$/))) [key, val] = ['x', Number(m[1])]; // RR của TP, X3 = 1:3
     else if ((m = t.match(/^EXP(\d+(?:\.\d+)?)$/))) [key, val] = ['exp', Number(m[1])];
@@ -119,7 +122,7 @@ export function parseArm(raw) {
     vals[key] = val;
   }
 
-  if (!opts.size) return { error: 'Chọn kiểu entry: C (Close), G (Good), D (Deep), vd: /cisd buy g' };
+  if (!opts.size) return { error: 'Chọn kiểu entry: C (Close), G (Good), D (Deep), S (Retest mức CISD), vd: /cisd buy g' };
   const { risk = DEFAULT_RISK_USD, exp = null, x = null, hours = ARM_DEFAULT_HOURS, level = null, target = null } = vals;
   if (!(risk > 0)) return { error: 'R phải > 0' };
   if (x !== null && !validTpR(x)) return { error: `X (RR của TP) phải là số từ ${TP_R_MIN} đến ${TP_R_MAX}, vd X3 = 1:3` };
@@ -129,7 +132,7 @@ export function parseArm(raw) {
 
   return {
     side,
-    opts: OPTIONS.filter((o) => opts.has(o)), // thứ tự C, G, D
+    opts: ARM_OPTIONS.filter((o) => opts.has(o)), // thứ tự C, G, D, S
     risk,
     exp: exp === null ? null : normExp(exp),
     x,
@@ -157,12 +160,20 @@ export function decide(arm, r, nowMs, tfSec = TF_SEC) {
 /**
  * Lệnh của từng kiểu entry trong hẹn, tính từ nến r với TP = tpR × khoảng SL (thuần). Chuỗi lệnh giống hệt nút copy dưới tin
  * (orderPlans/orderText với R, EXP, @id của hẹn) rồi qua parseCommand: SL/TP sai phía => error, không gửi.
+ * S (Retest): entry = mức CISD (r.cisdLevel), SL như Close; mức CISD nằm ngoài SL Close thì lấy SL Deep.
  * Trả [{ opt, text, cmd } | { opt, text, error }].
  */
+// S: LIMIT tại mức CISD, SL của Close; mức CISD nằm ngoài SL đó (BUY: ≤ SL) thì SL của Deep
+function retestPlan(side, level, plans, tpR) {
+  const beyond = (sl) => (side === 'BUY' ? level <= sl : level >= sl);
+  return makePlan(side, [level], beyond(plans.C.sl) ? plans.D.sl : plans.C.sl, tpR);
+}
+
 export function armOrders(arm, r, tpR) {
   const plans = orderPlans(r, tpR)[arm.side];
   return arm.opts.map((opt) => {
-    const text = `${orderText(plans[opt], arm.risk)}${arm.exp === null ? '' : ` EXP${arm.exp}`}${arm.target ? ` @${arm.target}` : ''}`;
+    const plan = opt === 'S' ? retestPlan(arm.side, r.cisdLevel, plans, tpR) : plans[opt];
+    const text = `${orderText(plan, arm.risk)}${arm.exp === null ? '' : ` EXP${arm.exp}`}${arm.target ? ` @${arm.target}` : ''}`;
     const cmd = parseCommand(text);
     return cmd && !cmd.error ? { opt, text, cmd } : { opt, text, error: cmd?.error ?? 'Không đọc được lệnh' };
   });
@@ -172,7 +183,7 @@ export function armOrders(arm, r, tpR) {
 function fire(arm, r) {
   const where = `${arm.side === 'BUY' ? 'trên' : 'dưới'} <code>${r.cisdLevel}</code>`;
   const head = (opt) =>
-    `🤖 Tự vào lệnh <b>${OPTION_NAME[opt]}</b> theo ${CISD_NAME[arm.side]} ${TF_LABEL} (nến ${hhmm(new Date(r.time * 1000))}, đóng ${where})`;
+    `🤖 Tự vào lệnh <b>${ARM_OPTION_NAME[opt]}</b> theo ${CISD_NAME[arm.side]} ${TF_LABEL} (nến ${hhmm(new Date(r.time * 1000))}, đóng ${where})`;
   for (const o of armOrders(arm, r, arm.x ?? getTpR())) {
     if (o.error) {
       info(`${armTitle(arm)}: lệnh ${o.opt} không hợp lệ (${o.error}), không gửi: ${o.text}`);
@@ -236,9 +247,10 @@ export function onClosedCandle(r) {
 
 // ===== Lệnh /cisd =====
 const USAGE = [
-  'Cú pháp hẹn (C = Close, G = Good, D = Deep):',
+  'Cú pháp hẹn (C = Close, G = Good, D = Deep, S = Retest):',
   '<code>/cisd buy g</code>: CISD tăng kế tiếp ➜ BUY Good',
   '<code>/cisd buy g d</code>: 2 kiểu cùng lúc, mỗi kiểu 1 R',
+  '<code>/cisd buy s</code>: LIMIT retest đúng mức CISD, SL như Close (mức CISD vượt SL Close thì lấy SL Deep)',
   '<code>/cisd buy g x3</code>: TP 1:3 riêng cho hẹn này (mặc định theo /tpr)',
   '<code>/cisd buy g 4120</code>: chỉ vào sau khi giá đã xuống chạm 4120 (SELL: lên chạm)',
   `<code>/cisd sell c R20 EXP60 2h @B</code>: R, hết hạn LIMIT, hẹn 2 giờ (mặc định ${ARM_DEFAULT_HOURS}h), chỉ EA @B`,
@@ -251,7 +263,7 @@ function armBlock(a) {
   const exp = a.exp === null ? `${expText(getExpMin())} (mặc định)` : expText(a.exp);
   const risk = n > 1 ? `${a.risk}$ mỗi kiểu (tổng ${round(a.risk * n, 2)}$)` : `${a.risk}$`;
   return [
-    `⏰ ${CISD_NAME[a.side]} ${TF_LABEL} ➜ <b>${a.side} ${a.opts.map((o) => OPTION_NAME[o]).join(' + ')}</b>`,
+    `⏰ ${CISD_NAME[a.side]} ${TF_LABEL} ➜ <b>${a.side} ${a.opts.map((o) => ARM_OPTION_NAME[o]).join(' + ')}</b>`,
     `${risk} · TP ${a.x === null ? `${getTpR()}R (mặc định)` : `${a.x}R`} · LIMIT ${exp} · ${a.target ? `chỉ EA @${esc(a.target)}` : 'mọi EA'}`,
     a.level === null ? null : `Chỉ vào sau khi giá chạm ${LEVEL_OP[a.side]} <code>${a.level}</code> (${a.reached ? 'đã chạm' : 'chưa chạm'})`,
     `Tự hủy lúc ${fmtTime(a.until)}`,
@@ -336,7 +348,7 @@ const validArm = (a, side) =>
   a?.side === side &&
   Array.isArray(a.opts) &&
   a.opts.length > 0 &&
-  a.opts.every((o) => OPTIONS.includes(o)) &&
+  a.opts.every((o) => ARM_OPTIONS.includes(o)) &&
   a.risk > 0 &&
   (a.exp === null || validExp(a.exp)) &&
   (a.x == null || validTpR(a.x)) && // file cũ chưa có x
