@@ -6,6 +6,12 @@ export const OPTIONS = ['C', 'G', 'D'];
 export const OPTION_NAME = { C: 'Close', G: 'Good', D: 'Deep' };
 export const SIDES = ['BUY', 'SELL'];
 
+// 1 lệnh { side, entries, sl, tp } với TP = entry đầu ± tpR × khoảng cách tới SL
+export function makePlan(side, entries, sl, tpR) {
+  const e = entries[0];
+  return { side, entries, sl, tp: round(side === 'BUY' ? e + tpR * (e - sl) : e - tpR * (sl - e)) };
+}
+
 /**
  * 6 lệnh dựng từ nến vừa đóng r (kết quả analyzeClosedCandle), hẹn /cisd (src/autotrade.js) chọn chiều và kiểu.
  * Đọc các key lower…/upper… của calcLevels (indicators/atr.js) theo tên.
@@ -15,10 +21,7 @@ export const SIDES = ['BUY', 'SELL'];
  * Trả về { BUY: { C, G, D }, SELL: { C, G, D } }, mỗi lệnh { side, entries, sl, tp }.
  */
 export function orderPlans(r, tpR) {
-  const plan = (side, entries, sl) => {
-    const e = entries[0];
-    return { side, entries, sl, tp: round(side === 'BUY' ? e + tpR * (e - sl) : e - tpR * (sl - e)) };
-  };
+  const plan = (side, entries, sl) => makePlan(side, entries, sl, tpR);
   const stopBuy = Math.min(r.lower1000, r.low);
   const stopSell = Math.max(r.upper1000, r.high);
   return {
