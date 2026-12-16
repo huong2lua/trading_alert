@@ -3,12 +3,12 @@ import { readJson, writeJson } from './storage.js';
 
 // Cài đặt đổi được lúc chạy qua Telegram, lưu vào data/settings.json để restart không mất
 const FILE = 'data/settings.json';
-const TP_R_MIN = 0.5;
-const TP_R_MAX = 10;
+export const TP_R_MIN = 0.5;
+export const TP_R_MAX = 10;
 export const EXP_MIN = 0; // 0 = GTC
 export const EXP_MAX = 10080; // 1 tuần
 
-const validTpR = (v) => Number.isFinite(v) && v >= TP_R_MIN && v <= TP_R_MAX;
+export const validTpR = (v) => Number.isFinite(v) && v >= TP_R_MIN && v <= TP_R_MAX;
 export const validExp = (v) => Number.isInteger(v) && v >= EXP_MIN && v <= EXP_MAX;
 // 1 phút quá ngắn => server nâng lên 2 phút
 export const normExp = (v) => (v === 1 ? 2 : v);
