@@ -173,6 +173,9 @@ export function describe(cmd) {
   return sym + describeBody(cmd) + target;
 }
 
+// describe trên 1 dòng, để ghi log
+export const describeLine = (cmd) => describe(cmd).replace(/\n/g, ' | ');
+
 function describeBody(cmd) {
   if (cmd.kind === 'order') {
     const n = cmd.entries.length;

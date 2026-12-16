@@ -1,6 +1,6 @@
 import { Bot } from 'grammy';
 import { autoRetry } from '@grammyjs/auto-retry';
-import { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID } from '../config.js';
+import { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, TELEGRAM_OWNER_ID } from '../config.js';
 import { getTpR } from '../settings.js';
 import { VN_TZ, pad2, zonedParts } from '../time.js';
 import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from '../orders.js';
@@ -116,6 +116,14 @@ export async function sendTelegram(text, { chatId = TELEGRAM_CHAT_ID, replyMarku
     console.error('Gửi Telegram thất bại:', err.message);
     return null;
   }
+}
+
+// Tin riêng cho chủ bot (hẹn /cisd, tự BE): 1 hàng đợi chung nên tới đúng thứ tự gọi.
+// sendTelegram không throw => chuỗi không bao giờ đứt. Không có TELEGRAM_OWNER_ID thì bỏ
+let ownerQueue = Promise.resolve();
+export function notifyOwner(text, { replyMarkup, silent = false } = {}) {
+  if (!TELEGRAM_OWNER_ID) return;
+  ownerQueue = ownerQueue.then(() => sendTelegram(text, { chatId: TELEGRAM_OWNER_ID, replyMarkup, silent }));
 }
 
 // Forward 1 tin đã gửi sang kênh khác; lỗi chỉ log, không ném ra

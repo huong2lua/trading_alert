@@ -3,6 +3,7 @@ import { CAL_TZ } from '../config.js';
 export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // ===== Giờ theo múi giờ Việt Nam (formatter tạo 1 lần, dùng lại) =====
+// d: Date hoặc Unix ms (số). Chuỗi ISO phải đổi sang Date trước (new Date(e.time))
 const vnFormat = (locale, options) => {
   const fmt = new Intl.DateTimeFormat(locale, { timeZone: CAL_TZ, ...options });
   return (d) => fmt.format(d);

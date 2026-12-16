@@ -1,11 +1,11 @@
-import { TELEGRAM_OWNER_ID, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
+import { BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 import { getAutoBeMin } from '../settings.js';
 import { toEaLines, describe } from './command.js';
 import { broadcast, log } from './tcp.js';
 import { tagged } from '../log.js';
-import { sendTelegram } from '../outputs/telegram.js';
+import { notifyOwner } from '../outputs/telegram.js';
 import { esc, hhmm } from '../calendar/format.js';
-import { readJson, writeJson } from '../storage.js';
+import { readJson, tryWriteJson } from '../storage.js';
 
 // =====================
 // Tự BE: bật bằng /autobe <N>. Mỗi lệnh BUY/SELL đã tới ít nhất 1 EA (gõ tay hoặc /cisd tự bắn) được hẹn N phút sau
@@ -13,6 +13,7 @@ import { readJson, writeJson } from '../storage.js';
 // EA chỉ BE position đang mở (LIMIT chưa khớp thì không có gì), bỏ qua khi giá đang ở phía lỗ và không kéo SL lùi lại,
 // nên gửi muộn (bot vừa khởi động lại) vẫn an toàn.
 // Lưu data/autobe.json để khởi động lại không mất hẹn.
+// BE gửi thẳng toEaLines → broadcast, không qua sendToEas (dispatch.js import file này => sẽ thành vòng import).
 // =====================
 const FILE = 'data/autobe.json';
 const MIN_MS = 60_000;
@@ -25,18 +26,8 @@ let seq = 0;
 
 const info = tagged('[AUTOBE]'); // chỉ in khi LOG=1
 
-let outbox = Promise.resolve(); // tin báo chủ bot gửi lần lượt cho đúng thứ tự
-const notify = (text) => {
-  if (!TELEGRAM_OWNER_ID) return;
-  outbox = outbox.then(() => sendTelegram(text, { chatId: TELEGRAM_OWNER_ID, silent: true }));
-};
-
 function save() {
-  try {
-    writeJson(FILE, pending, 2);
-  } catch (err) {
-    console.error('[AUTOBE] Không ghi được', FILE, err.message);
-  }
+  tryWriteJson(FILE, pending, 2);
 }
 
 function arm(job) {
@@ -54,11 +45,12 @@ function fire(id) {
     const lines = toEaLines(cmd);
     const sent = broadcast(lines, job.target);
     const what = describe(cmd);
-    const from = `lệnh ${job.order} lúc ${hhmm(new Date(job.sentAt))}`;
+    const from = `lệnh ${job.order} lúc ${hhmm(job.sentAt)}`;
     info(`${what} (${from}) -> ${sent} EA`);
     log(JSON.stringify(lines));
     const noEa = job.target ? `không có EA @${esc(job.target)} nào kết nối` : 'không có EA nào kết nối';
-    notify(`🔒 Tự ${esc(what)} (${esc(from)}) → ${sent > 0 ? `${sent} EA` : `0 EA (${noEa})`}`);
+    // tin chủ bot đi chung hàng với tin /cisd (notifyOwner) nên đúng thứ tự
+    notifyOwner(`🔒 Tự ${esc(what)} (${esc(from)}) → ${sent > 0 ? `${sent} EA` : `0 EA (${noEa})`}`, { silent: true });
   } catch (err) {
     console.error('[AUTOBE] Lỗi gửi BE:', err.message);
   }

@@ -22,7 +22,11 @@ const keyOf = (e) => `${e.title}@${e.time}`;
 
 function groupByTime(list) {
   const m = new Map();
-  for (const e of list) m.set(e.time, [...(m.get(e.time) ?? []), e]);
+  for (const e of list) {
+    const group = m.get(e.time);
+    if (group) group.push(e);
+    else m.set(e.time, [e]);
+  }
   return [...m.values()];
 }
 

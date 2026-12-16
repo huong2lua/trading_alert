@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { TELEGRAM_CHAT_ID } from '../config.js';
 import { sendTelegram } from '../outputs/telegram.js';
-import { readJson, writeJson } from '../storage.js';
+import { readJson, tryWriteJson } from '../storage.js';
 import { log } from '../log.js';
 import { VN_TZ, dateKey, zonedParts } from '../time.js';
 import { createRangeService, rangeReport } from './index.js';
@@ -32,11 +32,7 @@ const send = async (text) => Boolean(await sendTelegram(text, { chatId: CHAT_ID 
 let lastReport = readJson(STATE_FILE)?.lastReport || '';
 const writeLastReport = (key) => {
   lastReport = key;
-  try {
-    writeJson(STATE_FILE, { lastReport: key });
-  } catch (err) {
-    console.error('[range] Không ghi được', STATE_FILE, err.message);
-  }
+  tryWriteJson(STATE_FILE, { lastReport: key }); // ghi lỗi thì chỉ log, bộ nhớ vẫn giữ ngày đã gửi
 };
 
 let sending = false;

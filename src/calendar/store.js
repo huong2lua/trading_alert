@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fetchFFHigh } from './api.js';
-import { readJson, writeJson } from '../storage.js';
+import { readJson, tryWriteJson } from '../storage.js';
 
 const CACHE_FILE = path.resolve('data/ff-cache.json');
 const MIN_AGE_MS = 65 * 60_000; // FF chỉ cập nhật 1 lần/giờ, dư 5 phút cho an toàn
@@ -18,13 +18,9 @@ function readCache() {
   if (Number.isFinite(c?.nextFetchAt)) nextFetchAt = c.nextFetchAt;
 }
 
-// writeJson ghi ra file tạm rồi rename => file không bị hỏng nếu process chết giữa chừng
+// Ghi ra file tạm rồi rename => file không bị hỏng nếu process chết giữa chừng; lỗi ghi chỉ log
 function writeCache() {
-  try {
-    writeJson(CACHE_FILE, { events, nextFetchAt });
-  } catch (err) {
-    console.error('Không ghi được cache lịch:', err.message);
-  }
+  tryWriteJson(CACHE_FILE, { events, nextFetchAt });
 }
 
 readCache();

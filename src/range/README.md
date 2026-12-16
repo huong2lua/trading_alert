@@ -92,7 +92,7 @@ Bot dùng `TELEGRAM_BOT_TOKEN` có sẵn.
 | `scheduler.js` | `startRange()` (báo cáo sáng + cảnh báo, gọi từ `src/index.js`) và `rangeNow()` cho lệnh `/range` |
 | `run.js` | Dòng lệnh: `--print`, `--now`, `--check` |
 
-Module dùng lại từ project: `config.js` (`SYMBOL`, `credentials`, `TELEGRAM_CHAT_ID`, `RECONNECT_DELAY_MS`, `RECONNECT_MAX_MS`, `STALE_TIMEOUT_MS`, `WATCHDOG_TICK_MS`), `utils.js` (`sleep`), `time.js` (`zonedParts`, `dateKey`, `pad2`, `NY_TZ`, `VN_TZ`), `market.js` (`staleWatchdog`), `tradingview/index.js` (`getCandles`, `watchCandles`), `indicators/atr.js` (`calcATR`), `calendar/format.js` (`esc`) và `outputs/telegram.js` (`sendTelegram`).
+Module dùng lại từ project: `config.js` (`SYMBOL`, `credentials`, `TELEGRAM_CHAT_ID`, `RECONNECT_DELAY_MS`, `RECONNECT_MAX_MS`, `STALE_TIMEOUT_MS`, `WATCHDOG_TICK_MS`), `utils.js` (`sleep`), `storage.js` (`readJson`, `tryWriteJson`), `log.js` (`log`), `time.js` (`zonedParts`, `dateKey`, `pad2`, `NY_TZ`, `VN_TZ`), `market.js` (`staleWatchdog`), `tradingview/index.js` (`getCandles`, `watchCandles`), `indicators/atr.js` (`calcATR`), `calendar/format.js` (`esc`) và `outputs/telegram.js` (`sendTelegram`).
 
 ## Dòng biên độ trong tín hiệu MACD 4C (chưa gắn)
 
