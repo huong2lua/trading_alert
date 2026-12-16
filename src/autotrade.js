@@ -31,10 +31,10 @@ const TF_LABEL = `M${TIMEFRAME}`;
 const CISD_NAME = { BUY: 'CISD TĂNG', SELL: 'CISD GIẢM' };
 const LEVEL_OP = { BUY: '≤', SELL: '≥' }; // BUY: giá phải xuống chạm mức, SELL: lên chạm mức
 const NUM_RE = /^\d+(?:\.\d+)?$/;
-// Hẹn có thêm S = Retest: LIMIT đúng mức CISD, SL như Close (không có trên nút copy dưới tin M15)
+// Hẹn có thêm S = CISD: LIMIT đúng mức CISD, SL như Close (không có trên nút copy dưới tin M15)
 const ARM_OPTIONS = [...OPTIONS, 'S'];
-const ARM_OPTION_NAME = { ...OPTION_NAME, S: 'Retest' };
-const OPT_WORD = { CLOSE: 'C', GOOD: 'G', DEEP: 'D', RETEST: 'S' };
+const ARM_OPTION_NAME = { ...OPTION_NAME, S: 'CISD' };
+const OPT_WORD = { CLOSE: 'C', GOOD: 'G', DEEP: 'D', CISD: 'S', RETEST: 'S' }; // RETEST: tên cũ của S, vẫn nhận
 
 // arm = { side, opts, risk, exp, x, target, level, reached, until }
 // exp null = LIMIT hết hạn theo /exp lúc gửi; x = RR của TP (null = theo /tpr lúc gửi); target null = mọi EA; level null => reached luôn true
@@ -111,7 +111,7 @@ export function parseArm(raw) {
     vals[key] = val;
   }
 
-  if (!opts.size) return { error: 'Chọn kiểu entry: C (Close), G (Good), D (Deep), S (Retest mức CISD), vd: /cisd buy g' };
+  if (!opts.size) return { error: 'Chọn kiểu entry: C (Close), G (Good), D (Deep), S (CISD: LIMIT đúng mức CISD), vd: /cisd buy g' };
   const { risk = DEFAULT_RISK_USD, exp = null, x = null, hours = ARM_DEFAULT_HOURS, level = null, target = null } = vals;
   if (!(risk > 0)) return { error: 'R phải > 0' };
   if (x !== null && !validTpR(x)) return { error: `X (RR của TP) phải là số từ ${TP_R_MIN} đến ${TP_R_MAX}, vd X3 = 1:3` };
@@ -147,7 +147,7 @@ export function decide(arm, r, nowMs, tfSec = TF_SEC) {
 }
 
 // S: LIMIT tại mức CISD, SL của Close; mức CISD nằm ngoài SL đó (BUY: ≤ SL) thì SL của Deep
-function retestPlan(side, level, plans, tpR) {
+function cisdLevelPlan(side, level, plans, tpR) {
   const beyond = (sl) => (side === 'BUY' ? level <= sl : level >= sl);
   return makePlan(side, [level], beyond(plans.C.sl) ? plans.D.sl : plans.C.sl, tpR);
 }
@@ -155,13 +155,13 @@ function retestPlan(side, level, plans, tpR) {
 /**
  * Lệnh của từng kiểu entry trong hẹn, tính từ nến r với TP = tpR × khoảng SL (thuần). Chuỗi lệnh giống hệt nút copy dưới tin
  * (orderPlans/orderText với R, EXP, @id của hẹn) rồi qua parseCommand: SL/TP sai phía => error, không gửi.
- * S (Retest): entry = mức CISD (r.cisdLevel), SL như Close; mức CISD nằm ngoài SL Close thì lấy SL Deep.
+ * S (CISD): entry = mức CISD (r.cisdLevel), SL như Close; mức CISD nằm ngoài SL Close thì lấy SL Deep.
  * Trả [{ opt, text, cmd } | { opt, text, error }].
  */
 export function armOrders(arm, r, tpR) {
   const plans = orderPlans(r, tpR)[arm.side];
   return arm.opts.map((opt) => {
-    const plan = opt === 'S' ? retestPlan(arm.side, r.cisdLevel, plans, tpR) : plans[opt];
+    const plan = opt === 'S' ? cisdLevelPlan(arm.side, r.cisdLevel, plans, tpR) : plans[opt];
     const text = `${orderText(plan, arm.risk)}${arm.exp === null ? '' : ` EXP${arm.exp}`}${arm.target ? ` @${arm.target}` : ''}`;
     const cmd = parseCommand(text);
     return cmd && !cmd.error ? { opt, text, cmd } : { opt, text, error: cmd?.error ?? 'Không đọc được lệnh' };
@@ -234,10 +234,10 @@ export function onClosedCandle(r) {
 
 // ===== Lệnh /cisd =====
 const USAGE = [
-  'Cú pháp hẹn (C = Close, G = Good, D = Deep, S = Retest):',
+  'Cú pháp hẹn (C = Close, G = Good, D = Deep, S = CISD):',
   '<code>/cisd buy g</code>: CISD tăng kế tiếp ➜ BUY Good',
   '<code>/cisd buy g d</code>: 2 kiểu cùng lúc, mỗi kiểu 1 R',
-  '<code>/cisd buy s</code>: LIMIT retest đúng mức CISD, SL như Close (mức CISD vượt SL Close thì lấy SL Deep)',
+  '<code>/cisd buy s</code>: LIMIT đúng mức CISD, SL như Close (mức CISD vượt SL Close thì lấy SL Deep)',
   '<code>/cisd buy g x3</code>: TP 1:3 riêng cho hẹn này (mặc định theo /tpr)',
   '<code>/cisd buy g 4120</code>: chỉ vào sau khi giá đã xuống chạm 4120 (SELL: lên chạm)',
   `<code>/cisd sell c R20 EXP60 2h @B</code>: R, hết hạn LIMIT, hẹn 2 giờ (mặc định ${ARM_DEFAULT_HOURS}h), chỉ EA @B`,
