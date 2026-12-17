@@ -44,13 +44,11 @@ export const CAL_PRE_ALERT_MIN = 30; // báo trước bao nhiêu phút
 export const CAL_TICK_MS = 10_000; // chu kỳ kiểm tra để báo trước
 export const CAL_DIGEST_CHAT_ID = process.env.CAL_DIGEST_CHAT_ID || TELEGRAM_CHAT_ID;
 export const CAL_ALERT_CHAT_ID = process.env.CAL_ALERT_CHAT_ID || TELEGRAM_CHAT_ID;
-// ===== Bridge Telegram -> MT5 (EA kết nối TCP tới process này) =====
-export const SOCKET_TOKEN = process.env.SOCKET_TOKEN; // thiếu => không bật bridge
+// ===== Lệnh trade Telegram -> Bitget CFD (src/bitget/, key BITGET_* đọc thẳng trong src/bitget/client.js) =====
 export const TELEGRAM_OWNER_ID = Number(process.env.TELEGRAM_OWNER_ID) || null; // chỉ người này được gửi lệnh
-export const TRADE_MAX_AGE_SEC = 60; // lệnh trade cũ hơn mức này (tin tồn lúc bot tắt) => không gửi EA
-export const BRIDGE_HOST = '0.0.0.0';
-export const BRIDGE_PORT = 3002;
-export const LOG = process.env.LOG === '1'; // 1 = in log thường (lệnh, EA, CISD, AUTOBE, kết nối lại...); lỗi/cảnh báo/dòng khởi động luôn in
+export const TRADE_MAX_AGE_SEC = 60; // lệnh trade cũ hơn mức này (tin tồn lúc bot tắt) => không gửi lệnh
+export const MAX_RISK_USD = 100; // R mỗi lệnh vượt mức này => từ chối (0 = không giới hạn)
+export const LOG = process.env.LOG === '1'; // 1 = in log thường (lệnh, BITGET, CISD, AUTOBE, kết nối lại...); lỗi/cảnh báo/dòng khởi động luôn in
 export const TP_R = 2; // TP trên nút copy = entry ± TP_R × khoảng cách SL
 export const DEFAULT_RISK_USD = 25; // R ghi sẵn trên nút copy
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp
@@ -64,12 +62,12 @@ export const ARM_MAX_LAG_SEC = 120; // nến đóng quá lâu mới được bá
 export const NY_SESSION_START = 8; // 08:00 NY
 export const NY_SESSION_END = 17; // 17:00 NY
 // ===== Bridge: các cặp được phép bắn lệnh =====
-// Lệnh có tiền tố cặp: "BTC BUY 95000 SL 94200 R25", "EU SL 1.0830". Không ghi => BRIDGE_DEFAULT_SYMBOL.
-// key = tên gửi EA (EA tự dò hậu tố broker: BTCUSDm, EURUSD.c, ...). digits: làm tròn nút copy. beOffset: đơn vị giá.
+// Lệnh có tiền tố cặp: "XAG BUY 31.25 SL 31.05 R25", "EU SL 1.0830". Không ghi => BRIDGE_DEFAULT_SYMBOL.
+// key = tên chuẩn (tự dò hậu tố Bitget: XAUUSD.s, XAUUSD.pro, ...). digits: làm tròn nút copy. beOffset: đơn vị giá.
+// Bitget CFD không có BTC.
 export const BRIDGE_SYMBOLS = {
   XAUUSD: { aliases: ['XAU', 'GOLD'], digits: 2, beOffset: 0.1 },
   XAGUSD: { aliases: ['XAG', 'SILVER'], digits: 3, beOffset: 0.01 }, // bạc: giá 3 số lẻ, BE 10 point
-  BTCUSD: { aliases: ['BTC'], digits: 2, beOffset: 10 },
   EURUSD: { aliases: ['EU'], digits: 5, beOffset: 0.0001 },
   GBPUSD: { aliases: ['GU'], digits: 5, beOffset: 0.0001 },
   USDJPY: { aliases: ['UJ'], digits: 3, beOffset: 0.01 },

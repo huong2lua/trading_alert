@@ -1,25 +1,25 @@
 import { BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 import { getAutoBeMin } from '../settings.js';
-import { toEaLines, describe } from './command.js';
-import { broadcast, log } from './tcp.js';
+import { describe } from './command.js';
+import { execute } from '../bitget/trader.js';
 import { tagged } from '../log.js';
 import { notifyOwner } from '../outputs/telegram.js';
 import { esc, hhmm } from '../calendar/format.js';
 import { readJson, tryWriteJson } from '../storage.js';
 
 // =====================
-// Tự BE: bật bằng /autobe <N>. Mỗi lệnh BUY/SELL đã tới ít nhất 1 EA (gõ tay hoặc /cisd tự bắn) được hẹn N phút sau
-// tự gửi BE cho đúng cặp và đúng EA (@id), y như chủ bot gõ "BE". Mỗi lệnh 1 hẹn, tính từ lúc gửi.
-// EA chỉ BE position đang mở (LIMIT chưa khớp thì không có gì), bỏ qua khi giá đang ở phía lỗ và không kéo SL lùi lại,
-// nên gửi muộn (bot vừa khởi động lại) vẫn an toàn.
+// Tự BE: bật bằng /autobe <N>. Mỗi lệnh BUY/SELL đã đặt được trên Bitget (gõ tay hoặc /cisd tự bắn) được hẹn N phút sau
+// tự BE cho đúng cặp, y như chủ bot gõ "BE". Mỗi lệnh 1 hẹn, tính từ lúc gửi.
+// BE chỉ dời SL position đang mở (LIMIT chưa khớp thì không có gì), bỏ qua khi giá chưa đủ lời và không kéo SL lùi lại,
+// nên chạy muộn (bot vừa khởi động lại) vẫn an toàn.
 // Lưu data/autobe.json để khởi động lại không mất hẹn.
-// BE gửi thẳng toEaLines → broadcast, không qua sendToEas (dispatch.js import file này => sẽ thành vòng import).
+// BE gọi thẳng execute() của trader, không qua sendOrder (dispatch.js import file này => sẽ thành vòng import).
 // =====================
 const FILE = 'data/autobe.json';
 const MIN_MS = 60_000;
-const STARTUP_GRACE_MS = 30_000; // vừa khởi động: chờ EA kết nối lại rồi mới gửi hẹn đã tới hạn
+const STARTUP_GRACE_MS = 30_000; // vừa khởi động: chờ bot ổn định rồi mới chạy hẹn đã tới hạn
 
-// hẹn = { id, sym, target, order, sentAt, due }: order = mô tả lệnh gốc (vd "BUY 4152.35"), target null = mọi EA
+// hẹn = { id, sym, order, sentAt, due }: order = mô tả lệnh gốc (vd "BUY 4152.35")
 let pending = [];
 const timers = new Map(); // id -> timeout
 let seq = 0;
@@ -34,29 +34,26 @@ function arm(job) {
   timers.set(job.id, setTimeout(() => fire(job.id), Math.max(0, job.due - Date.now())).unref());
 }
 
-function fire(id) {
+async function fire(id) {
   timers.delete(id);
   const job = pending.find((j) => j.id === id);
   if (!job) return; // đã hủy
   pending = pending.filter((j) => j !== job);
   save();
   try {
-    const cmd = { kind: 'BE', sym: job.sym, target: job.target };
-    const lines = toEaLines(cmd);
-    const sent = broadcast(lines, job.target);
+    const cmd = { kind: 'BE', sym: job.sym };
+    const res = await execute(cmd); // không throw
     const what = describe(cmd);
     const from = `lệnh ${job.order} lúc ${hhmm(job.sentAt)}`;
-    info(`${what} (${from}) -> ${sent} EA`);
-    log(JSON.stringify(lines));
-    const noEa = job.target ? `không có EA @${esc(job.target)} nào kết nối` : 'không có EA nào kết nối';
+    info(`${what} (${from}) -> ${res.lines.join(' | ')}`);
     // tin chủ bot đi chung hàng với tin /cisd (notifyOwner) nên đúng thứ tự
-    notifyOwner(`🔒 Tự ${esc(what)} (${esc(from)}) → ${sent > 0 ? `${sent} EA` : `0 EA (${noEa})`}`, { silent: true });
+    notifyOwner(`🔒 Tự ${esc(what)} (${esc(from)})\n${res.lines.map(esc).join('\n')}`, { silent: res.ok });
   } catch (err) {
-    console.error('[AUTOBE] Lỗi gửi BE:', err.message);
+    console.error('[AUTOBE] Lỗi BE:', err.message);
   }
 }
 
-/** Gọi sau khi lệnh vào (cmd.kind === 'order') đã tới ít nhất 1 EA. Tắt (/autobe off) thì không làm gì. Không throw. */
+/** Gọi sau khi lệnh vào (cmd.kind === 'order') đã đặt được trên Bitget. Tắt (/autobe off) thì không làm gì. Không throw. */
 export function scheduleAutoBe(cmd) {
   try {
     const min = getAutoBeMin();
@@ -65,7 +62,6 @@ export function scheduleAutoBe(cmd) {
     const job = {
       id: `${now.toString(36)}.${seq++}`,
       sym: cmd.sym ?? BRIDGE_DEFAULT_SYMBOL,
-      target: cmd.target ?? null,
       order: `${cmd.side} ${cmd.entries.join('-')}`,
       sentAt: now,
       due: now + min * MIN_MS,
@@ -73,7 +69,7 @@ export function scheduleAutoBe(cmd) {
     pending.push(job);
     save();
     arm(job);
-    info(`Hẹn BE ${job.sym}${job.target ? ` @${job.target}` : ''} sau ${min} phút (lệnh ${job.order})`);
+    info(`Hẹn BE ${job.sym} sau ${min} phút (lệnh ${job.order})`);
   } catch (err) {
     console.error('[AUTOBE] Lỗi hẹn BE:', err.message);
   }
@@ -98,7 +94,6 @@ export const pendingAutoBe = () => pending.length;
 const validJob = (j) =>
   typeof j?.id === 'string' &&
   typeof j.sym === 'string' &&
-  (j.target === null || typeof j.target === 'string') &&
   typeof j.order === 'string' &&
   Number.isFinite(j.sentAt) &&
   Number.isFinite(j.due);

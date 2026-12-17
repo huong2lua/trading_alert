@@ -1,16 +1,18 @@
-import { toEaLines, describeLine } from './command.js';
-import { broadcast, log } from './tcp.js';
+import { describeLine } from './command.js';
 import { scheduleAutoBe } from './autobe.js';
+import { execute } from '../bitget/trader.js';
+import { tagged } from '../log.js';
+
+const log = tagged('[BRIDGE]'); // chỉ in khi LOG=1
 
 /**
- * Gửi 1 lệnh đã qua parseCommand tới EA (mọi EA, hoặc chỉ EA khớp cmd.target). Trả số EA nhận được.
- * Lệnh vào (BUY/SELL) tới ít nhất 1 EA thì hẹn tự BE (/autobe). Lệnh gõ tay (src/bot.js) và hẹn /cisd
- * (src/autotrade.js) đều gửi qua đây. autobe.js tự gửi BE của nó: import file này sẽ thành vòng import.
+ * Thực thi 1 lệnh đã qua parseCommand trên Bitget. Trả { ok, placed, lines } của trader (không throw).
+ * Lệnh vào (BUY/SELL) đặt được ít nhất 1 lệnh thì hẹn tự BE (/autobe). Lệnh gõ tay (src/bot.js) và hẹn /cisd
+ * (src/autotrade.js) đều đi qua đây. autobe.js tự gọi execute cho BE của nó: import file này sẽ thành vòng import.
  */
-export function sendToEas(cmd) {
-  const lines = toEaLines(cmd);
-  const sent = broadcast(lines, cmd.target ?? null);
-  log(`${describeLine(cmd)} -> ${sent} EA`, JSON.stringify(lines));
-  if (sent > 0 && cmd.kind === 'order') scheduleAutoBe(cmd); // /autobe bật => N phút sau tự gửi BE
-  return sent;
+export async function sendOrder(cmd) {
+  const res = await execute(cmd);
+  log(`${describeLine(cmd)} -> ${res.ok ? 'OK' : 'LỖI'}`, res.lines.join(' | '));
+  if (res.placed > 0 && cmd.kind === 'order') scheduleAutoBe(cmd); // /autobe bật => N phút sau tự BE
+  return res;
 }
