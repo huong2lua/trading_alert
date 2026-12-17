@@ -104,12 +104,14 @@ export function formatMessage0(r, { mode = 'color' } = {}) {
     .join('\n');
 }
 
-export async function sendTelegram(text, { chatId = TELEGRAM_CHAT_ID, replyMarkup, silent = false } = {}) {
+// replyTo: message_id để trả lời (tin gốc đã bị xoá thì vẫn gửi như tin thường)
+export async function sendTelegram(text, { chatId = TELEGRAM_CHAT_ID, replyMarkup, silent = false, replyTo } = {}) {
   try {
     return await bot.api.sendMessage(chatId, text, {
       parse_mode: 'HTML',
       reply_markup: replyMarkup,
       disable_notification: silent,
+      reply_parameters: replyTo ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
     });
   } catch (err) {
     // Không để lỗi Telegram làm sập phiên TradingView

@@ -1,4 +1,5 @@
 import { CAL_TZ } from '../config.js';
+import { formatActual } from './actuals.js';
 
 export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -66,4 +67,21 @@ export function weekMessage(list, now = new Date()) {
     .map((day) => `<b>${day.label}</b>\n${day.items.join('\n\n')}`)
     .join('\n\n');
   return `${head}\n\n${body}`;
+}
+// Kết quả tin: list là các tin cùng một giờ, mỗi tin kèm tv (tin TradingView có actual) và bias (usdBias)
+export function resultMessage(list) {
+  const t = new Date(list[0].time);
+  const body = list
+    .map(({ tv, bias, ...e }) => {
+      const icon = bias?.good === true ? '🟢' : bias?.good === false ? '🔴' : '⚪';
+      const nums = `Thực tế: <b>${val(formatActual(tv, e.forecast || e.previous))}</b> | ${detail(e)}`;
+      let verdict = null;
+      if (bias?.cmp === 0) verdict = '= Đúng dự báo';
+      else if (bias) {
+        verdict = `${bias.cmp > 0 ? '▲ Cao hơn' : '▼ Thấp hơn'} dự báo → ${bias.good ? 'tốt' : 'xấu'} cho USD`;
+      }
+      return [`${icon} ${esc(e.title)}`, nums, verdict].filter((l) => l !== null).join('\n');
+    })
+    .join('\n\n');
+  return `📊 <b>Kết quả tin USD lúc ${hhmm(t)}</b>\n\n${body}`;
 }

@@ -44,6 +44,11 @@ export const CAL_PRE_ALERT_MIN = 30; // báo trước bao nhiêu phút
 export const CAL_TICK_MS = 10_000; // chu kỳ kiểm tra để báo trước
 export const CAL_DIGEST_CHAT_ID = process.env.CAL_DIGEST_CHAT_ID || TELEGRAM_CHAT_ID;
 export const CAL_ALERT_CHAT_ID = process.env.CAL_ALERT_CHAT_ID || TELEGRAM_CHAT_ID;
+// Kết quả tin (actual): feed FF không có, lấy từ lịch kinh tế TradingView sau giờ ra tin
+export const TV_CAL_URL = 'https://economic-calendar.tradingview.com/events';
+export const CAL_RESULT_POLL_MS = 60_000; // hỏi TradingView tối đa 1 lần/khoảng này, chỉ khi có tin đang chờ kết quả
+export const CAL_RESULT_PARTIAL_MIN = 10; // quá bấy nhiêu phút sau giờ tin mà còn thiếu số => gửi phần đã có
+export const CAL_RESULT_GIVEUP_MIN = 30; // quá bấy nhiêu phút không có số => bỏ
 // ===== Bridge Telegram -> MT5 (EA kết nối TCP tới process này) =====
 export const SOCKET_TOKEN = process.env.SOCKET_TOKEN; // thiếu => không bật bridge
 export const TELEGRAM_OWNER_ID = Number(process.env.TELEGRAM_OWNER_ID) || null; // chỉ người này được gửi lệnh
