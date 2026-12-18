@@ -1,20 +1,18 @@
 import { CAL_TZ } from '../config.js';
+import { formatActual } from './actuals.js';
 
 export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// ===== Giờ theo múi giờ Việt Nam =====
-export const vnDateKey = (d) => d.toLocaleDateString('en-CA', { timeZone: CAL_TZ }); // 2026-11-25
-export const vnHour = (d) =>
-  Number(
-    new Intl.DateTimeFormat('en-GB', { timeZone: CAL_TZ, hour: '2-digit', hourCycle: 'h23' }).format(d),
-  );
-const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-export const vnWeekday = (d) =>
-  WEEKDAY[new Intl.DateTimeFormat('en-US', { timeZone: CAL_TZ, weekday: 'short' }).format(d)]; // 0 = CN … 6 = T7
-export const hhmm = (d) =>
-  d.toLocaleTimeString('en-GB', { timeZone: CAL_TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const ddmm = (d) => d.toLocaleDateString('en-GB', { timeZone: CAL_TZ, day: '2-digit', month: '2-digit' });
-const weekday = (d) => d.toLocaleDateString('vi-VN', { timeZone: CAL_TZ, weekday: 'long' });
+// ===== Giờ theo múi giờ Việt Nam (formatter tạo 1 lần, dùng lại) =====
+// d: Date hoặc Unix ms (số). Chuỗi ISO phải đổi sang Date trước (new Date(e.time))
+const vnFormat = (locale, options) => {
+  const fmt = new Intl.DateTimeFormat(locale, { timeZone: CAL_TZ, ...options });
+  return (d) => fmt.format(d);
+};
+export const vnDateKey = vnFormat('en-CA', {}); // 2026-11-25
+export const hhmm = vnFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); // 07:30
+export const ddmm = vnFormat('en-GB', { day: '2-digit', month: '2-digit' }); // 25/11
+const weekday = vnFormat('vi-VN', { weekday: 'long' }); // Thứ Tư
 
 // ===== Thành phần chung =====
 const val = (v) => (v ? `<code>${esc(v)}</code>` : '-');
@@ -29,7 +27,7 @@ function item(e, passed = false) {
 
 // Bản tin 7h sáng: 24 giờ tới
 export function digestMessage(list, from, to) {
-  const head = `📅 <b>Tin USD high impact</b>\n(${ddmm(from)} ${hhmm(from)} → ${ddmm(to)} ${hhmm(to)})`;
+  const head = `📅 <b>USD</b> (${ddmm(from)} ${hhmm(from)} → ${ddmm(to)} ${hhmm(to)})`;
   if (!list.length) return `${head}\n\n✅ Không có tin USD.`;
   return `${head}\n\n${list.map((e) => item(e)).join('\n\n')}`;
 }
@@ -42,8 +40,10 @@ export function preAlertMessage(list) {
   return `⏰ <b>Còn ~${mins} phút: tin USD lúc ${hhmm(t)}</b>\n\n${body}`;
 }
 
-// /today
-export function todayMessage(list, now = new Date()) {
+// /today: chỉ lấy tin trong ngày hôm nay theo giờ Việt Nam (00:00 → 24:00)
+export function todayMessage(events, now = new Date()) {
+  const today = vnDateKey(now);
+  const list = events.filter((e) => vnDateKey(new Date(e.time)) === today);
   const head = `📅 <b>Tin USD high impact hôm nay</b>\n(${weekday(now)} ${ddmm(now)})`;
   if (!list.length) return `${head}\n\n✅ Hôm nay không có tin USD.`;
   const body = list.map((e) => item(e, Date.parse(e.time) <= now.getTime())).join('\n\n');
@@ -67,4 +67,21 @@ export function weekMessage(list, now = new Date()) {
     .map((day) => `<b>${day.label}</b>\n${day.items.join('\n\n')}`)
     .join('\n\n');
   return `${head}\n\n${body}`;
+}
+// Kết quả tin: list là các tin cùng một giờ, mỗi tin kèm tv (tin TradingView có actual) và bias (usdBias)
+export function resultMessage(list) {
+  const t = new Date(list[0].time);
+  const body = list
+    .map(({ tv, bias, ...e }) => {
+      const icon = bias?.good === true ? '🟢' : bias?.good === false ? '🔴' : '⚪';
+      const nums = `Thực tế: <b>${val(formatActual(tv, e.forecast || e.previous))}</b> | ${detail(e)}`;
+      let verdict = null;
+      if (bias?.cmp === 0) verdict = '= Đúng dự báo';
+      else if (bias) {
+        verdict = `${bias.cmp > 0 ? '▲ Cao hơn' : '▼ Thấp hơn'} dự báo → ${bias.good ? 'tốt' : 'xấu'} cho USD`;
+      }
+      return [`${icon} ${esc(e.title)}`, nums, verdict].filter((l) => l !== null).join('\n');
+    })
+    .join('\n\n');
+  return `📊 <b>Kết quả tin USD lúc ${hhmm(t)}</b>\n\n${body}`;
 }

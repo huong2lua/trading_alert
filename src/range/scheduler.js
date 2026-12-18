@@ -3,11 +3,12 @@
 //
 // .env (tùy chọn): RANGE_CHAT_ID (mặc định TELEGRAM_CHAT_ID), RANGE_REPORT_TIME (mặc định 07:00, "off" = tắt),
 //                  RANGE_ALERTS (mặc định 50,90; để trống = tắt cảnh báo)
-import fs from 'node:fs';
 import path from 'node:path';
 import { TELEGRAM_CHAT_ID } from '../config.js';
 import { sendTelegram } from '../outputs/telegram.js';
-import { dateKey, zonedParts } from './calc.js';
+import { readJson, tryWriteJson } from '../storage.js';
+import { log } from '../log.js';
+import { VN_TZ, dateKey, zonedParts } from '../time.js';
 import { createRangeService, rangeReport } from './index.js';
 import { reportText } from './message.js';
 
@@ -21,27 +22,17 @@ const ALERTS = (process.env.RANGE_ALERTS ?? '50,90')
   .map((s) => Number(s.trim()) / 100)
   .filter((p) => p > 0 && p < 1);
 const STATE_FILE = path.resolve('data', 'range-state.json'); // data/ đã có trong .gitignore
-const VN_TZ = 'Asia/Ho_Chi_Minh';
 const WARN_EVERY_MS = 5 * 60_000;
 
 const send = async (text) => Boolean(await sendTelegram(text, { chatId: CHAT_ID }));
 
 /* ---------------- Báo cáo buổi sáng (chống gửi trùng kể cả khi khởi động lại) ---------------- */
 
-const readLastReport = () => {
-  try {
-    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).lastReport || '';
-  } catch {
-    return '';
-  }
-};
+// Ngày đã gửi báo cáo: đọc file 1 lần lúc khởi động, sau đó giữ trong bộ nhớ (tick 20 giây/lần không đọc đĩa)
+let lastReport = readJson(STATE_FILE)?.lastReport || '';
 const writeLastReport = (key) => {
-  try {
-    fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
-    fs.writeFileSync(STATE_FILE, JSON.stringify({ lastReport: key }));
-  } catch (err) {
-    console.error('[range] Không ghi được', STATE_FILE, err.message);
-  }
+  lastReport = key;
+  tryWriteJson(STATE_FILE, { lastReport: key }); // ghi lỗi thì chỉ log, bộ nhớ vẫn giữ ngày đã gửi
 };
 
 let sending = false;
@@ -61,7 +52,7 @@ async function morningTick(svc) {
   const mins = vn.hour * 60 + vn.minute;
   if (mins < REPORT_MIN || mins >= REPORT_MIN + CATCHUP_MIN) return;
   const key = dateKey(vn);
-  if (readLastReport() === key) return;
+  if (lastReport === key) return;
   let text;
   try {
     text = reportText(svc.getState(now), svc.config);
@@ -73,7 +64,7 @@ async function morningTick(svc) {
   try {
     if (await send(text)) {
       writeLastReport(key);
-      console.log(`[range] Đã gửi báo cáo sáng ${key}`);
+      log(`[range] Đã gửi báo cáo sáng ${key}`);
     } else {
       warn(`[range] Gửi báo cáo sáng ${key} thất bại (sẽ thử lại)`);
     }
@@ -110,8 +101,6 @@ export function startRange() {
   console.log(`[range] Bot biên độ ${svc.config.symbol} đang chạy · ${reportInfo} · cảnh báo: ${alertInfo}`);
   return svc;
 }
-
-export const stopRange = () => service?.stop();
 
 /** Báo cáo cho lệnh /range: dùng dữ liệu đang theo dõi, chưa có thì tải nến mới */
 export async function rangeNow() {

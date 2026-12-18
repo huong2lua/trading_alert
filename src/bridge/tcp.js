@@ -1,11 +1,12 @@
 import net from 'node:net';
-import { SOCKET_TOKEN, BRIDGE_HOST, BRIDGE_PORT, BRIDGE_LOG } from '../config.js';
+import { SOCKET_TOKEN, BRIDGE_HOST, BRIDGE_PORT } from '../config.js';
+import { tagged } from '../log.js';
 
-// Log chi tiết (lệnh, kết nối/ngắt EA): chỉ in khi BRIDGE_LOG=1
-export const log = (...args) => BRIDGE_LOG && console.log('[BRIDGE]', ...args);
+// Log chi tiết (lệnh, kết nối/ngắt EA): chỉ in khi LOG=1
+export const log = tagged('[BRIDGE]');
 
 // TCP server cho EA MT5. Giao thức theo dòng (\n):
-//   EA -> server: {"type":"HELLO","token":"...","login":123,"server":"..."} rồi PING định kỳ
+//   EA -> server: {"type":"HELLO","token":"...","login":123,"server":"...","id":"B"} rồi PING định kỳ
 //   server -> EA: AUTH_OK | AUTH_FAILED | PING | PONG | một dòng JSON cho mỗi lệnh
 const AUTH_TIMEOUT_MS = 5_000;
 const HEARTBEAT_MS = 30_000;
@@ -14,10 +15,17 @@ const MAX_BUFFER = 1024 * 1024;
 
 const clients = new Set();
 
-function sendLine(socket, payload) {
+function sendLine(socket, line) {
   if (socket.destroyed || !socket.writable) return false;
-  const line = typeof payload === 'string' ? payload : JSON.stringify(payload);
   return socket.write(`${line}\n`);
+}
+
+// Từ chối EA: end() gửi hết AUTH_FAILED rồi mới đóng (destroy() ngay có thể làm EA không nhận được);
+// EA không tự đóng thì 2 s sau huỷ hẳn
+function reject(socket) {
+  if (socket.destroyed || !socket.writable) return;
+  socket.end('AUTH_FAILED\n');
+  setTimeout(() => socket.destroy(), 2_000).unref();
 }
 
 function handleLine(client, line) {
@@ -29,17 +37,14 @@ function handleLine(client, line) {
     hello = JSON.parse(line);
   } catch {}
 
-  if (hello?.type !== 'HELLO' || hello.token !== SOCKET_TOKEN) {
-    sendLine(client.socket, 'AUTH_FAILED');
-    client.socket.destroy();
-    return;
-  }
+  if (hello?.type !== 'HELLO' || hello.token !== SOCKET_TOKEN) return reject(client.socket);
 
   client.authenticated = true;
   client.login = String(hello.login ?? '?');
   client.server = String(hello.server ?? '?');
+  client.id = String(hello.id ?? '').trim().toUpperCase();
   clearTimeout(client.authTimer);
-  log(`EA ${client.login}@${client.server} đã kết nối`);
+  log(`EA ${client.id ? `[${client.id}] ` : ''}${client.login}@${client.server} đã kết nối`);
   sendLine(client.socket, 'AUTH_OK');
 }
 
@@ -48,12 +53,8 @@ function onConnection(socket) {
   socket.setKeepAlive(true, 15_000);
   socket.setNoDelay(true);
 
-  const client = { socket, authenticated: false, buffer: '', login: null, server: null, lastSeenAt: Date.now() };
-  client.authTimer = setTimeout(() => {
-    if (client.authenticated) return;
-    sendLine(socket, 'AUTH_FAILED');
-    socket.destroy();
-  }, AUTH_TIMEOUT_MS);
+  const client = { socket, authenticated: false, buffer: '', login: null, server: null, id: '', lastSeenAt: Date.now() };
+  client.authTimer = setTimeout(() => !client.authenticated && reject(socket), AUTH_TIMEOUT_MS);
   clients.add(client);
 
   socket.on('data', (chunk) => {
@@ -97,18 +98,28 @@ export function startBridge() {
   }, HEARTBEAT_MS).unref();
 }
 
-// Gửi các dòng lệnh tới mọi EA đã xác thực. Trả về số EA nhận được.
-export function broadcast(lines) {
+// EA khớp target (id EA_ID hoặc số tài khoản), không có target = mọi EA
+const matches = (c, target) => !target || c.id === target || c.login === target;
+
+// Gửi các dòng lệnh tới mọi EA đã xác thực (hoặc chỉ EA khớp target). Trả về số EA nhận được.
+export function broadcast(lines, target = null) {
+  const payload = lines.map((l) => `${typeof l === 'string' ? l : JSON.stringify(l)}\n`).join(''); // stringify 1 lần cho mọi EA
   let delivered = 0;
   for (const c of clients) {
-    if (!c.authenticated || c.socket.destroyed || !c.socket.writable) continue;
-    // write() trả false chỉ là đầy buffer, dữ liệu vẫn được xếp hàng gửi
-    for (const line of lines) sendLine(c.socket, line);
+    if (!c.authenticated || c.socket.destroyed || !c.socket.writable || !matches(c, target)) continue;
+    c.socket.write(payload); // trả false chỉ là đầy buffer, dữ liệu vẫn được xếp hàng gửi
     delivered++;
   }
   return delivered;
 }
 
+// Số EA đã xác thực khớp target (không có target = mọi EA), để báo trước khi hẹn /cisd
+export function countClients(target = null) {
+  let n = 0;
+  for (const c of clients) if (c.authenticated && matches(c, target)) n++;
+  return n;
+}
+
 export function listClients() {
-  return [...clients].filter((c) => c.authenticated).map((c) => `${c.login}@${c.server}`);
+  return [...clients].filter((c) => c.authenticated).map((c) => `${c.id ? `[${c.id}] ` : ''}${c.login}@${c.server}`);
 }

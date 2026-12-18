@@ -18,7 +18,7 @@ export async function fetchFFHigh() {
   if (!Array.isArray(rows)) throw new Error('FF feed trả về dữ liệu lạ');
 
   return rows
-    .filter((r) => r.country === 'USD' && r.impact === 'High')
+    .filter((r) => r.country === 'USD' && r.impact === 'High' && Number.isFinite(Date.parse(r.date))) // dòng ngày hỏng: bỏ dòng đó, không bỏ cả feed
     .map((r) => ({
       title: r.title,
       time: new Date(r.date).toISOString(), // date có offset (-05:00/-04:00) nên đổi sang UTC

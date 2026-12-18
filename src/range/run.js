@@ -6,6 +6,7 @@
 //
 // .env (tùy chọn): RANGE_CHAT_ID (mặc định TELEGRAM_CHAT_ID)
 import { TELEGRAM_CHAT_ID } from '../config.js';
+import { pad2 } from '../time.js';
 import { backtest } from './calc.js';
 import { RANGE_DEFAULTS, errMsg, fetchDailyCandles, getRangeState } from './index.js';
 import { reportText, toPlainText } from './message.js';
@@ -23,7 +24,7 @@ function finish(code) {
 
 function printCheck(bt) {
   const pctS = (x) => `${(x * 100).toFixed(1)}%`;
-  const d = (td) => `${String(td.day).padStart(2, '0')}/${String(td.month).padStart(2, '0')}/${td.year}`;
+  const d = (td) => `${pad2(td.day)}/${pad2(td.month)}/${td.year}`;
   const names = { model: 'Bot (dự kiến)', ADR5: 'ADR5', ADR10: 'ADR10', ADR20: 'ADR20', ATR14: 'ATR14 D1' };
   console.log(`\nKiểm tra dự báo ${RANGE_DEFAULTS.symbol} trên ${bt.days} phiên (${d(bt.from)} → ${d(bt.to)}), mỗi ngày chỉ dùng dữ liệu trước đó:`);
   console.log('Sai số điển hình giữa dự báo và biên độ thực tế (càng nhỏ càng tốt):');

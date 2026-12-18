@@ -19,7 +19,8 @@ function decodePayload(raw) {
     return { type: 'invalid', raw };
   }
   if (data && typeof data === 'object' && typeof data.m === 'string') {
-    return { type: 'packet', packet: { ...data, p: Array.isArray(data.p) ? data.p : [] } };
+    if (!Array.isArray(data.p)) data.p = []; // object vừa parse, sửa tại chỗ, không copy
+    return { type: 'packet', packet: data };
   }
   return { type: 'data', data }; // vd tin chào đầu tiên { session_id, ... }
 }
