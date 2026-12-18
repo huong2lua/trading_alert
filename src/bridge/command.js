@@ -2,7 +2,7 @@ import { round } from '../utils.js';
 import { getExpMin, validExp, normExp, EXP_MAX } from '../settings.js';
 import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 
-// Cú pháp lệnh gửi vào bot (không phân biệt hoa/thường):
+// Cú pháp lệnh gửi vào bot (không phân biệt hoa/thường), thực thi trên tài khoản Exness (src/exness/trader.js):
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25
 //   BUY 4152.35 SL 4146.15 R25                      (TP không bắt buộc)
 //   SELL 4155.45-4156.5 SL 4161.65 TP 4143.05 R25   (tối đa 2 entry, chia đều risk)
@@ -14,8 +14,7 @@ import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 //   XAG BUY 31.255 SL 31.05 R25 | SILVER BE                (bạc: XAG, SILVER hoặc XAGUSD)
 // Tiền tố ALL = mọi cặp trên tài khoản, chỉ dùng với CLOSE [BUY|SELL], CANCEL, BE:
 //   ALL CLOSE | ALL CLOSE SELL | ALL CANCEL | ALL BE   (BE dùng beOffset riêng từng cặp)
-// Hậu tố @<id> (tuỳ chọn) = chỉ gửi tới EA có EA_ID hoặc số tài khoản trùng; không ghi = mọi EA:
-//   BUY 4152.35 SL 4146.15 R25 @B | BTC SL 94500 @B | ALL CLOSE @B
+// Hậu tố @<id> (chọn EA) không còn dùng: lệnh đi thẳng tới 1 tài khoản Exness, ghi @… thì báo lỗi.
 const NUM = '(\\d+(?:\\.\\d+)?)';
 
 // Regex dựng sẵn 1 lần (không cờ g nên dùng lại an toàn)
@@ -46,8 +45,7 @@ for (const [k, { aliases }] of Object.entries(BRIDGE_SYMBOLS))
 const symPrefix = (sym) => (sym === BRIDGE_DEFAULT_SYMBOL ? '' : `${BRIDGE_SYMBOLS[sym].aliases[0] ?? sym} `);
 const symDigits = (sym) => BRIDGE_SYMBOLS[sym]?.digits ?? 2;
 
-// Trả về null nếu không phải lệnh, { error } nếu sai, còn lại là lệnh đã kiểm tra
-// (luôn có sym, có target khi lệnh kết thúc bằng @<id>)
+// Trả về null nếu không phải lệnh, { error } nếu sai, còn lại là lệnh đã kiểm tra (luôn có sym)
 export function parseCommand(raw) {
   const text = String(raw ?? '')
     .trim()
@@ -56,15 +54,13 @@ export function parseCommand(raw) {
     .replace(/\s+/g, ' ');
   if (!text) return null;
 
-  const at = text.match(/^(.*?) ?@(\S*)$/);
-  if (!at) return parseTargetless(text);
-  const cmd = parseTargetless(at[1]);
-  if (!cmd || cmd.error) return cmd;
-  if (!/^[A-Z0-9_-]{1,32}$/.test(at[2])) return { error: `Id EA không hợp lệ: @${at[2]} (chỉ chữ/số, vd @B)` };
-  return { ...cmd, target: at[2] };
+  // Lệnh cũ có hậu tố @id (chọn EA): báo lỗi thay vì bỏ qua âm thầm, để không tưởng là đã gửi riêng 1 tài khoản
+  const at = text.match(/^(.*?) ?@\S*$/);
+  if (at) return parseLine(at[1]) ? { error: 'Không còn dùng @id (lệnh đi thẳng tới tài khoản Exness), bỏ phần @… đi' } : null;
+  return parseLine(text);
 }
 
-function parseTargetless(text) {
+function parseLine(text) {
   let sym = BRIDGE_DEFAULT_SYMBOL;
   if (!KEYWORD.test(text)) {
     const [first, ...rest] = text.split(' ');
@@ -125,52 +121,10 @@ function parseOrder(side, text) {
   return { kind: 'order', side, entries, sl, tp, risk, exp: exp === null ? null : normExp(exp) };
 }
 
-// Id lệnh gửi EA (EA chỉ dùng để ghi log): thời điểm gửi (ms, hệ 36), thêm ".N" khi nhiều lệnh cùng 1 ms
-// (/cisd buy g d bắn 2 kiểu liền nhau) để không trùng id
-let idMs = 0;
-let idSeq = 0;
-function newOrderId() {
-  const ms = Date.now();
-  idSeq = ms === idMs ? idSeq + 1 : 0;
-  idMs = ms;
-  return idSeq ? `${ms.toString(36)}.${idSeq}` : ms.toString(36);
-}
-
-// Mỗi phần tử là một dòng JSON phẳng gửi EA. id: chỉ để test, bỏ trống thì tự tạo
-export function toEaLines(cmd, id) {
-  const sym = cmd.sym ?? BRIDGE_DEFAULT_SYMBOL;
-  if (cmd.kind === 'order') {
-    const base = id ?? newOrderId();
-    const risk = round(cmd.risk / cmd.entries.length, 2);
-    const exp = cmd.exp ?? getExpMin(); // không ghi EXP => server điền mặc định
-    return cmd.entries.map((entry, i) => ({
-      id: `${base}-${i + 1}`,
-      sym,
-      type: cmd.side,
-      entry,
-      sl: cmd.sl,
-      tp: cmd.tp ?? 0, // 0 = không đặt TP (EA bỏ qua)
-      risk,
-      exp, // phút, 0 = GTC
-    }));
-  }
-  if (cmd.kind === 'SL' || cmd.kind === 'TP') return [{ sym, type: cmd.kind, price: cmd.price }];
-  if (cmd.kind === 'CLOSE') return [{ sym, type: 'CLOSE', side: cmd.side ?? 'ALL' }];
-  if (cmd.kind === 'BE' && sym === ALL_SYMBOL) {
-    // JSON phẳng: danh sách cặp + offset từng cặp (off_<CẶP>), EA tự chọn theo symbol của position
-    const line = { sym, type: 'BE', bases: Object.keys(BRIDGE_SYMBOLS).join(',') };
-    for (const [k, v] of Object.entries(BRIDGE_SYMBOLS)) line[`off_${k}`] = v.beOffset;
-    return [line];
-  }
-  if (cmd.kind === 'BE') return [{ sym, type: 'BE', offset: BRIDGE_SYMBOLS[sym]?.beOffset ?? 0 }];
-  return [{ sym, type: cmd.kind }];
-}
-
 // Mô tả ngắn để bot trả lời
 export function describe(cmd) {
   const sym = cmd.sym && cmd.sym !== BRIDGE_DEFAULT_SYMBOL ? `${cmd.sym} ` : '';
-  const target = cmd.target ? ` → @${cmd.target}` : '';
-  return sym + describeBody(cmd) + target;
+  return sym + describeBody(cmd);
 }
 
 // describe trên 1 dòng, để ghi log
@@ -194,9 +148,7 @@ function describeBody(cmd) {
 const R_LEVELS = [1, 2, 3, 5];
 
 export function orderKeyboard(cmd) {
-  const suf = cmd.target ? ` @${cmd.target}` : ''; // dán lại vẫn chỉ tới đúng EA
   const copy = (text, value) => ({ text, copy_text: { text: String(value) } });
-  const cmdCopy = (text, value) => copy(text, `${value}${suf}`);
   const dir = cmd.side === 'BUY' ? 1 : -1;
   const sym = cmd.sym ?? BRIDGE_DEFAULT_SYMBOL;
   const pre = symPrefix(sym); // "BTC " => dán lại vẫn đúng cặp
@@ -207,14 +159,14 @@ export function orderKeyboard(cmd) {
     const dist = Math.abs(entry - cmd.sl);
     const [r1, r2, r3, r5] = R_LEVELS.map((n) => round(entry + dir * n * dist, d));
     const first = [copy(`📥 E${i + 1} ${entry}`, entry)];
-    if (cmd.tp !== null) first.push(cmdCopy(`🎯 TP ${cmd.tp}`, `${pre}TP ${cmd.tp}`));
+    if (cmd.tp !== null) first.push(copy(`🎯 TP ${cmd.tp}`, `${pre}TP ${cmd.tp}`));
     rows.push(
       first,
-      [cmdCopy(`1R ${r1}`, `${pre}TP ${r1}`), cmdCopy(`2R ${r2}`, `${pre}TP ${r2}`)],
-      [cmdCopy(`3R ${r3}`, `${pre}TP ${r3}`), cmdCopy(`5R ${r5}`, `${pre}TP ${r5}`)],
+      [copy(`1R ${r1}`, `${pre}TP ${r1}`), copy(`2R ${r2}`, `${pre}TP ${r2}`)],
+      [copy(`3R ${r3}`, `${pre}TP ${r3}`), copy(`5R ${r5}`, `${pre}TP ${r5}`)],
     );
   });
 
-  rows.push([cmdCopy(`🛑 SL ${cmd.sl}`, `${pre}SL ${cmd.sl}`)]);
+  rows.push([copy(`🛑 SL ${cmd.sl}`, `${pre}SL ${cmd.sl}`)]);
   return { inline_keyboard: rows };
 }

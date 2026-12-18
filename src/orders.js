@@ -16,7 +16,7 @@ export function makePlan(side, entries, sl, tpR) {
  * Lệnh của 6 nút copy cho nến vừa đóng r (kết quả analyzeClosedCandle), dùng cho nút copy (outputs/telegram.js).
  * Đọc các key lower…/upper… của calcLevels (indicators/atr.js) theo tên.
  * - Close: entry = giá đóng cửa. Good: entry = close ∓ 0.382 ATR. SL = close ∓ 1 ATR hoặc Low/High nến, lấy mức xa hơn.
- * - Deep: 2 entry close ∓ 0.786 ATR và ∓ 1 ATR, SL ∓ 2 ATR (R chia đôi khi gửi EA).
+ * - Deep: 2 entry close ∓ 0.786 ATR và ∓ 1 ATR, SL ∓ 2 ATR (R chia đôi khi gửi lệnh).
  * - TP = entry đầu ± tpR × khoảng cách tới SL.
  * Trả về { BUY: { C, G, D }, SELL: { C, G, D } }, mỗi lệnh { side, entries, sl, tp }.
  */

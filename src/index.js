@@ -3,14 +3,14 @@ import { sleep } from './utils.js';
 import { runSession } from './session.js';
 import { startBot } from './bot.js';
 import { startCalendar } from './calendar/scheduler.js';
-import { startBridge } from './bridge/tcp.js';
+import { startExness } from './exness/trader.js';
 import { startRange } from './range/scheduler.js';
 import { log } from './log.js';
 
 startBot(); // nhận lệnh /today, /week
 startCalendar(); // bản tin 7h + báo trước 30 phút
 startRange(); // biên độ ngày: báo cáo 7h T2–T6 + cảnh báo P50/P90
-startBridge(); // TCP cho EA MT5 nhận lệnh từ bot
+startExness(); // tài khoản Exness nhận lệnh trade từ bot (không throw)
 
 // Lỗi liên tục (phiên không nhận được dữ liệu: sai đăng nhập, bị chặn...) => giãn dần thời gian thử lại
 let delay = RECONNECT_DELAY_MS;

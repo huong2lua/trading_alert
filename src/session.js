@@ -79,7 +79,7 @@ export async function runSession() {
       if (forming.time === openTime) return;
       openTime = forming.time;
       const result = analyzeClosedCandle(chart.candles.slice(0, -1)); // phần tử cuối là nến vừa đóng
-      onClosedCandle(result); // hẹn /cisd: gửi lệnh EA trước khi gửi tin để tới EA sớm nhất
+      onClosedCandle(result); // hẹn /cisd: gửi lệnh Exness trước khi gửi tin để đi sớm nhất
       publish(result);
     });
 

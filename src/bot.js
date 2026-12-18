@@ -3,8 +3,8 @@ import { getFFEvents } from './calendar/store.js';
 import { todayMessage, weekMessage, esc, hhmm } from './calendar/format.js';
 import { TELEGRAM_OWNER_ID, BRIDGE_SYMBOLS, TRADE_MAX_AGE_SEC } from './config.js';
 import { parseCommand, describe, describeLine, orderKeyboard } from './bridge/command.js';
-import { listClients } from './bridge/tcp.js';
-import { sendToEas } from './bridge/dispatch.js';
+import { sendOrder } from './bridge/dispatch.js';
+import { status as exnessStatus } from './exness/trader.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR, getExpMin, setExpMin, getAutoBeMin, setAutoBeMin } from './settings.js';
 import { cancelAllAutoBe, pendingAutoBe } from './bridge/autobe.js';
@@ -36,28 +36,26 @@ bot.command('liq', slow('Lệnh /liq lỗi:', async () => formatLiqMessage(await
 // Biên độ ngày dự kiến của vàng (P25–P90, mốc Đỉnh/Đáy); rangeNow không throw
 bot.command('range', slow('Lệnh /range lỗi:', rangeNow));
 
-// ===== Bridge MT5: chỉ chủ bot, chỉ chat riêng =====
+// ===== Lệnh trade (Exness Trader API): chỉ chủ bot, chỉ chat riêng =====
 const isOwner = (ctx) => ctx.chat?.type === 'private' && TELEGRAM_OWNER_ID && ctx.from?.id === TELEGRAM_OWNER_ID;
 
 const HELP = [
-  'Cú pháp lệnh gửi EA:',
+  'Cú pháp lệnh (vào thẳng tài khoản Exness):',
   '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25</code>',
   '<code>SELL 4155.45-4156.5 SL 4161.65 TP 4143.05 R25</code> (2 entry, chia đôi R)',
   '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60</code> (LIMIT hết hạn sau 60 phút, EXP0 = GTC; không ghi = mặc định /exp)',
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
   `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> · <code>XAG CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
-  'Gửi riêng 1 MT5: thêm <code>@id</code> cuối lệnh, vd <code>BUY 4146 SL 4140 R25 @B</code> (id = EA_ID hoặc số tài khoản, không ghi = mọi EA)',
-  '/ea: xem EA đang kết nối · /exp: xem/đổi expired lệnh',
+  '<code>ALL CLOSE</code> · <code>ALL CANCEL</code> · <code>ALL BE</code>: mọi cặp',
+  '/acc: số dư, position, lệnh chờ · /exp: xem/đổi expired lệnh',
   '/autobe: tự gửi BE N phút sau mỗi lệnh vào, vd <code>/autobe 30</code> · tắt: <code>/autobe off</code>',
   '/cisd: hẹn tự vào lệnh khi có CISD, vd <code>/cisd buy g</code> (gõ <code>/cisd</code> để xem cú pháp)',
 ].join('\n');
 
-bot.command('ea', async (ctx) => {
-  if (!isOwner(ctx)) return;
-  const list = listClients();
-  await ctx.reply(list.length ? `🖥 EA đang kết nối:\n${list.map((s) => `• ${esc(s)}`).join('\n')}` : 'Không có EA nào đang kết nối.', HTML);
-});
+// /acc (/ea: tên cũ): số dư, position, lệnh chờ trên Exness. Gọi API nên chạy nền như /liq
+const accHandler = slow('Lệnh /acc lỗi:', async () => esc(await exnessStatus()), 'Chưa lấy được thông tin tài khoản Exness, thử lại sau nhé.');
+bot.command(['acc', 'ea'], (ctx) => isOwner(ctx) && accHandler(ctx));
 
 // /cisd: xem / đặt / hủy hẹn tự vào lệnh khi nến vừa đóng tạo CISD (src/autotrade.js), chỉ chat riêng
 bot.command('cisd', async (ctx) => {
@@ -126,7 +124,7 @@ settingCommand('autobe', {
   },
 });
 
-// Đăng ký sau các command để /today, /week, /ea không bị nuốt
+// Đăng ký sau các command để /today, /week, /acc không bị nuốt
 bot.on('message:text', async (ctx) => {
   if (!isOwner(ctx)) return;
   const text = ctx.message.text;
@@ -143,24 +141,18 @@ bot.on('message:text', async (ctx) => {
     if (age > TRADE_MAX_AGE_SEC) {
       console.warn(`[BRIDGE] Bỏ lệnh cũ ${age}s: ${describeLine(cmd)}`);
       const at = hhmm(ctx.message.date * 1000);
-      return void (await ctx.reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi EA.`, { ...HTML, ...replyTo }));
+      return void (await ctx.reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi lệnh.`, { ...HTML, ...replyTo }));
     }
 
-    const sent = sendToEas(cmd); // lệnh vào tới EA + /autobe bật => tự hẹn BE
+    // await: lệnh trade xử lý lần lượt, lệnh sau (vd SL ngay sau BUY) thấy được kết quả lệnh trước
+    const res = await sendOrder(cmd); // lệnh vào đặt được + /autobe bật => tự hẹn BE
 
-    await ctx.reply(
-      sent > 0
-        ? `✅ ${esc(describe(cmd))} → ${sent} EA`
-        : cmd.target
-          ? `Không có EA nào có id <b>@${esc(cmd.target)}</b> đang kết nối.`
-          : 'Không có EA nào đang kết nối.',
-      {
-        ...HTML,
-        ...replyTo,
-        // lệnh vào: kèm nút copy entry / TP / mức R / SL (hiện cả khi 0 EA để vào tay)
-        reply_markup: cmd.kind === 'order' ? orderKeyboard(cmd) : undefined,
-      },
-    );
+    await ctx.reply(`${res.ok ? '✅' : '⚠️'} ${esc(describe(cmd))}\n${res.lines.map(esc).join('\n')}`, {
+      ...HTML,
+      ...replyTo,
+      // lệnh vào: kèm nút copy entry / TP / mức R / SL (hiện cả khi lỗi để vào tay)
+      reply_markup: cmd.kind === 'order' ? orderKeyboard(cmd) : undefined,
+    });
   } catch (err) {
     console.error('Lệnh trade lỗi:', err.message);
   }
@@ -180,11 +172,11 @@ export function startBot() {
       { command: 'exp', description: 'Xem/đổi expired limit (phút)' },
       { command: 'cisd', description: 'Hẹn tự vào lệnh khi có CISD' },
       { command: 'autobe', description: 'Tự BE sau N phút' },
-      { command: 'ea', description: 'EA MT5 đang kết nối' },
+      { command: 'acc', description: 'Tài khoản Exness: số dư, lệnh' },
     ])
     .catch((err) => console.error('setMyCommands lỗi:', err.message));
 
-  if (!TELEGRAM_OWNER_ID) console.warn('[BRIDGE] Thiếu TELEGRAM_OWNER_ID, bot sẽ bỏ qua mọi lệnh trade');
+  if (!TELEGRAM_OWNER_ID) console.warn('[BOT] Thiếu TELEGRAM_OWNER_ID, bot sẽ bỏ qua mọi lệnh trade');
 
   bot
     .start({ onStart: (me) => console.log(`Bot @${me.username} đang nhận lệnh`) })

@@ -49,13 +49,18 @@ export const TV_CAL_URL = 'https://economic-calendar.tradingview.com/events';
 export const CAL_RESULT_POLL_MS = 60_000; // hỏi TradingView tối đa 1 lần/khoảng này, chỉ khi có tin đang chờ kết quả
 export const CAL_RESULT_PARTIAL_MIN = 10; // quá bấy nhiêu phút sau giờ tin mà còn thiếu số => gửi phần đã có
 export const CAL_RESULT_GIVEUP_MIN = 30; // quá bấy nhiêu phút không có số => bỏ
-// ===== Bridge Telegram -> MT5 (EA kết nối TCP tới process này) =====
-export const SOCKET_TOKEN = process.env.SOCKET_TOKEN; // thiếu => không bật bridge
+// ===== Lệnh trade Telegram -> Exness Trader API (src/exness/), 1 tài khoản =====
 export const TELEGRAM_OWNER_ID = Number(process.env.TELEGRAM_OWNER_ID) || null; // chỉ người này được gửi lệnh
-export const TRADE_MAX_AGE_SEC = 60; // lệnh trade cũ hơn mức này (tin tồn lúc bot tắt) => không gửi EA
-export const BRIDGE_HOST = '0.0.0.0';
-export const BRIDGE_PORT = 3002;
-export const LOG = process.env.LOG === '1'; // 1 = in log thường (lệnh, EA, CISD, AUTOBE, kết nối lại...); lỗi/cảnh báo/dòng khởi động luôn in
+export const TRADE_MAX_AGE_SEC = 60; // lệnh trade cũ hơn mức này (tin tồn lúc bot tắt) => không gửi lệnh
+export const MAX_RISK_USD = 10000; // R của 1 entry vượt mức này => từ chối (0 = không giới hạn)
+export const EXN_API_KEY = process.env.EXN_API_KEY || '';
+export const EXN_PRIVATE_KEY = process.env.EXN_PRIVATE_KEY || ''; // 128 ký tự hex hoặc PEM PKCS#8 Ed25519
+export const EXN_ACCOUNT_ID = process.env.EXN_ACCOUNT_ID || '';
+export const EXN_DISCOVERY_BASE_URL = process.env.EXN_DISCOVERY_BASE_URL || ''; // host trong DNS widget của Key Management
+export const EXN_API_BASE_URL = process.env.EXN_API_BASE_URL || ''; // access point đã biết => bỏ qua discovery
+export const EXN_WS_SUBPROTOCOL = process.env.EXN_WS_SUBPROTOCOL ?? 'exness-ws-protocol'; // để trống nếu handshake bị từ chối
+export const EXN_DEFAULT_DEVIATION = Number(process.env.EXN_DEFAULT_DEVIATION) || 0; // point, 0 = tự tính (2× spread, tối thiểu 20)
+export const LOG = process.env.LOG === '1'; // 1 = in log thường (lệnh, EXNESS, CISD, AUTOBE, kết nối lại...); lỗi/cảnh báo/dòng khởi động luôn in
 export const TP_R = 2; // TP trên nút copy = entry ± TP_R × khoảng cách SL
 export const DEFAULT_RISK_USD = 25; // R ghi sẵn trên nút copy
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp
@@ -70,7 +75,8 @@ export const NY_SESSION_START = 8; // 08:00 NY
 export const NY_SESSION_END = 17; // 17:00 NY
 // ===== Bridge: các cặp được phép bắn lệnh =====
 // Lệnh có tiền tố cặp: "BTC BUY 95000 SL 94200 R25", "EU SL 1.0830". Không ghi => BRIDGE_DEFAULT_SYMBOL.
-// key = tên gửi EA (EA tự dò hậu tố broker: BTCUSDm, EURUSD.c, ...). digits: làm tròn nút copy. beOffset: đơn vị giá.
+// key = tên chuẩn; tên thật trên tài khoản Exness tự dò (đúng tên, rồi tên bắt đầu bằng nó: XAUUSDm, XAUUSDc...).
+// digits: làm tròn nút copy (giá gửi Exness làm tròn theo point_digits của cặp). beOffset: đơn vị giá.
 export const BRIDGE_SYMBOLS = {
   XAUUSD: { aliases: ['XAU', 'GOLD'], digits: 2, beOffset: 0.1 },
   XAGUSD: { aliases: ['XAG', 'SILVER'], digits: 3, beOffset: 0.01 }, // bạc: giá 3 số lẻ, BE 10 point
