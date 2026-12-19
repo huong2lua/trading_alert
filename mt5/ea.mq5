@@ -1,5 +1,5 @@
 #property strict
-#property version "6.32"
+#property version "6.40"
 
 // Nhận lệnh từ bot Telegram (repo fx, src/bridge/tcp.js) qua TCP.
 // Mỗi dòng là một JSON phẳng:
@@ -34,6 +34,10 @@ input double BE_OFFSET_PRICE      = 0.1;
 // Chốt chặn tại tài khoản: risk (USD) trong lệnh lớn hơn mức này => bỏ lệnh. 0 = không chặn.
 input double MAX_RISK_MONEY       = 100;
 
+// Chốt chặn lot khi vào MARKET: tối đa = hệ số này x lot tính theo entry gốc. 0 = không chặn.
+// Giá càng trôi sát SL thì lot tính theo risk càng phình to, chỉ cần trượt giá nhẹ là lỗ vượt xa risk.
+input double MARKET_LOT_CAP       = 2.0;
+
 // Hệ số quy USD sang tiền tệ tài khoản. 0 = tự nhận (USC / cent -> 100, còn lại 1).
 input double RISK_CURRENCY_FACTOR = 0;
 
@@ -48,6 +52,19 @@ input bool   CLOSE_ONLY_OWN_POSITIONS = false;
 // true = luôn ép chart về vàng như trước.
 input bool   FORCE_GOLD_CHART = false;
 
+//================ CONSTANTS =================//
+
+#define PING_INTERVAL_MS  20000    // nhịp gửi PING cho server
+#define PONG_TIMEOUT_MS   30000    // PING không có hồi âm lâu hơn mức này => coi như kết nối đã chết
+#define AUTH_RETRY_MS     60000    // sai token: nghỉ bấy nhiêu rồi mới thử lại
+#define SEND_ATTEMPTS     3        // số lần gửi tối đa cho mỗi lệnh / mỗi loạt lệnh
+#define RETRY_PAUSE_MS    200      // nghỉ giữa hai lần gửi
+#define ASYNC_FIRST_MS    2000     // gửi cả loạt: chờ kết quả đầu tiên tối đa bấy nhiêu
+#define ASYNC_IDLE_MS     500      // sau đó không có thêm kết quả nào trong khoảng này thì thôi chờ
+#define TICK_WAIT_MS      3000     // chờ giá của cặp vừa thêm vào Market Watch
+#define TICK_MAX_AGE_SEC  300      // giá cũ hơn mức này không được dùng để tính lot MARKET
+#define EXPIRY_KEEP_SEC   604800   // hạn đã qua 7 ngày mà vẫn không thấy lệnh thì xóa bản ghi
+
 //================ SYMBOL CANDIDATES =================//
 
 const string GOLD_CANDIDATES[] =
@@ -61,14 +78,20 @@ const string GOLD_CANDIDATES[] =
 long     g_last_login           = -1;
 int      g_socket               = INVALID_HANDLE;
 string   g_socket_buffer        = "";
-datetime g_last_connect_attempt = 0;
-datetime g_last_heartbeat       = 0;
 datetime g_last_second          = 0;   // OnTimer: việc định kỳ (dò symbol, chart, expiry) chạy 1 lần/giây
 string   g_trade_symbol         = "";
 
 // Cache symbol khác vàng: tên chuẩn (BTCUSD) -> tên thật của broker (BTCUSDm)
 string   g_sym_base[];
 string   g_sym_real[];
+
+// Các mốc của kết nối server, tính bằng GetTickCount64 (ms) để không bị ảnh hưởng khi đồng hồ Windows chỉnh giờ.
+ulong    g_next_connect_ms      = 0;       // từ lúc này mới được kết nối lại
+ulong    g_last_ping_ms         = 0;
+ulong    g_ping_waiting_ms      = 0;       // lúc gửi PING đầu tiên chưa có hồi âm, 0 = không chờ
+bool     g_server_pongs         = false;   // server có trả PONG (đã thấy ít nhất một lần)
+bool     g_link_ok              = false;   // đã AUTH_OK trên kết nối hiện tại
+bool     g_connect_fail_logged  = false;   // mỗi đợt mất kết nối chỉ báo lỗi một lần
 
 bool     g_chart_recovering     = false;
 bool     g_pending_chart        = false;
@@ -161,7 +184,8 @@ string ResolveGoldSymbol()
 }
 
 // Tên chuẩn từ server -> symbol thật của broker. Rỗng / XAUUSD = vàng (g_trade_symbol).
-// Cặp khác: thử đúng tên, rồi quét mọi symbol của broker lấy cái đầu tiên bắt đầu bằng tên chuẩn.
+// Cặp khác: thử đúng tên, rồi quét mọi symbol của broker bắt đầu bằng tên chuẩn và lấy tên NGẮN NHẤT
+// (US30 -> US30m chứ không phải US30_x10m).
 string ResolveSymbolFor(string base)
 {
    base = Upper(base);
@@ -192,13 +216,19 @@ string ResolveSymbolFor(string base)
    {
       int total = SymbolsTotal(false);
 
-      for(int i = 0; i < total && found == ""; i++)
+      for(int i = 0; i < total; i++)
       {
          string symbol = SymbolName(i, false);
 
-         if(StringFind(Upper(symbol), base) == 0 && TrySelect(symbol))
+         if(found != "" && StringLen(symbol) >= StringLen(found))
+            continue;
+
+         if(StringFind(Upper(symbol), base) == 0 && IsUsableSymbol(symbol))
             found = symbol;
       }
+
+      if(!TrySelect(found))
+         found = "";
    }
 
    if(found == "")
@@ -318,11 +348,7 @@ double FloorVolume(const string symbol, const double volume)
    if(lot < volumeMin - 1e-12)
       return 0.0;
 
-   lot = MathMin(lot, volumeMax);
-
-   int stepDigits = (int)MathMax(0.0, MathCeil(-MathLog10(volumeStep) - 1e-9));
-
-   return NormalizeDouble(lot, stepDigits);
+   return NormalizeDouble(MathMin(lot, volumeMax), 8);
 }
 
 //================ RISK -> LOT =================//
@@ -340,38 +366,22 @@ double RiskCurrencyFactor()
    return 1.0;
 }
 
-// lossPerLot: số tiền (tiền tệ tài khoản) mất khi 1 lot đi từ entry tới SL.
+// Số tiền (tiền tệ tài khoản) mất khi 1 lot đi từ price tới SL. 0 = không tính được hoặc SL nằm sai phía.
 // OrderCalcProfit đã tính sẵn contract size, tick value, tỷ giá của broker này.
-double CalcLotForRisk(const string symbol,
-                      const bool isBuy,
-                      const double entry,
-                      const double stopLoss,
-                      const double riskAccountMoney,
-                      double &lossPerLot)
+double LossPerLot(const string symbol, const bool isBuy, const double price, const double stopLoss)
 {
-   lossPerLot = 0.0;
-
-   if(stopLoss <= 0.0 || riskAccountMoney <= 0.0)
-      return 0.0;
-
    double pnl = 0.0;
 
    ResetLastError();
 
    if(!OrderCalcProfit(isBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL,
-                       symbol, 1.0, entry, stopLoss, pnl))
+                       symbol, 1.0, price, stopLoss, pnl))
    {
       Info(StringFormat("ORDER CALC PROFIT FAILED | symbol=%s | error=%d", symbol, GetLastError()));
       return 0.0;
    }
 
-   // pnl >= 0 nghĩa là SL nằm sai phía entry
-   if(pnl >= 0.0)
-      return 0.0;
-
-   lossPerLot = -pnl;
-
-   return FloorVolume(symbol, riskAccountMoney / lossPerLot);
+   return (pnl < 0.0) ? -pnl : 0.0;
 }
 
 //================ TCP SOCKET =================//
@@ -384,10 +394,19 @@ void CloseSignalSocket(const string reason = "")
       g_socket = INVALID_HANDLE;
    }
 
-   g_socket_buffer = "";
+   g_socket_buffer   = "";
+   g_ping_waiting_ms = 0;
 
+   // Mất kết nối đang dùng được thì luôn báo. Hỏng lúc còn đang thử nối chỉ ghi khi DEBUG_LOG.
    if(reason != "")
-      Log("SOCKET CLOSED | " + reason);
+   {
+      if(g_link_ok)
+         Info("SOCKET CLOSED | " + reason);
+      else
+         Log("SOCKET CLOSED | " + reason);
+   }
+
+   g_link_ok = false;
 }
 
 bool SendSocketLine(const string line)
@@ -415,25 +434,43 @@ bool SendSocketLine(const string line)
    return true;
 }
 
+// Chỉ báo lần đầu của mỗi đợt mất kết nối, các lần thử lại sau đó không ghi nữa.
+void LogConnectFail(const string step)
+{
+   int errorCode = GetLastError();
+
+   if(g_connect_fail_logged)
+      return;
+
+   g_connect_fail_logged = true;
+
+   Info(StringFormat("SOCKET %s FAILED | %s:%d | error=%d | tự thử lại mỗi %d giây. Kiểm tra server có đang chạy không và địa chỉ đã thêm trong Tools > Options > Expert Advisors chưa",
+                     step, SOCKET_HOST, SOCKET_PORT, errorCode, RECONNECT_SECONDS));
+}
+
 bool ConnectSignalSocket()
 {
-   if(g_socket != INVALID_HANDLE && SocketIsConnected(g_socket))
-      return true;
+   if(g_socket != INVALID_HANDLE)
+   {
+      if(SocketIsConnected(g_socket))
+         return true;
 
-   datetime now = TimeLocal();
+      CloseSignalSocket("mất kết nối tới server");
+   }
 
-   if(now - g_last_connect_attempt < RECONNECT_SECONDS)
+   ulong nowMs = GetTickCount64();
+
+   if(nowMs < g_next_connect_ms)
       return false;
 
-   g_last_connect_attempt = now;
-   CloseSignalSocket();
+   g_next_connect_ms = nowMs + (ulong)RECONNECT_SECONDS * 1000;
 
    ResetLastError();
    g_socket = SocketCreate(SOCKET_DEFAULT);
 
    if(g_socket == INVALID_HANDLE)
    {
-      Log(StringFormat("SOCKET CREATE FAILED | error=%d", GetLastError()));
+      LogConnectFail("CREATE");
       return false;
    }
 
@@ -442,8 +479,7 @@ bool ConnectSignalSocket()
 
    if(!SocketConnect(g_socket, SOCKET_HOST, (uint)SOCKET_PORT, 2000))
    {
-      Log(StringFormat("SOCKET CONNECT FAILED | %s:%d | error=%d",
-                       SOCKET_HOST, SOCKET_PORT, GetLastError()));
+      LogConnectFail("CONNECT");
       CloseSignalSocket();
       return false;
    }
@@ -458,7 +494,8 @@ bool ConnectSignalSocket()
    if(!SendSocketLine(hello))
       return false;
 
-   g_last_heartbeat = TimeLocal();
+   g_last_ping_ms        = GetTickCount64();
+   g_connect_fail_logged = false;
 
    Log(StringFormat("SOCKET CONNECTED | %s:%d | login=%I64d",
                     SOCKET_HOST, SOCKET_PORT,
@@ -475,7 +512,8 @@ void ReadSignalSocket()
    if(!ConnectSignalSocket())
       return;
 
-   uint available = SocketIsReadable(g_socket);
+   string failure   = "";
+   uint   available = SocketIsReadable(g_socket);
 
    while(available > 0)
    {
@@ -484,36 +522,48 @@ void ReadSignalSocket()
 
       if(readCount <= 0)
       {
-         CloseSignalSocket("read failed");
-         return;
+         failure = "read failed";
+         break;
       }
 
-      g_socket_buffer += CharArrayToString(bytes, 0, readCount, CP_UTF8);
+      g_socket_buffer  += CharArrayToString(bytes, 0, readCount, CP_UTF8);
+      g_ping_waiting_ms = 0;   // có dữ liệu về = server còn sống
 
       if(StringLen(g_socket_buffer) > 1024 * 1024)
       {
-         CloseSignalSocket("receive buffer overflow");
-         return;
+         failure = "receive buffer overflow";
+         break;
       }
 
       available = SocketIsReadable(g_socket);
    }
 
-   while(true)
+   // Tách ra biến riêng: socket có hỏng giữa chừng thì những lệnh đã nhận đủ dòng vẫn được xử lý hết.
+   string buffer = g_socket_buffer;
+   g_socket_buffer = "";
+
+   int newline = StringFind(buffer, "\n");
+
+   while(newline >= 0)
    {
-      int newline = StringFind(g_socket_buffer, "\n");
+      string line = (newline > 0) ? Trim(StringSubstr(buffer, 0, newline)) : "";
 
-      if(newline < 0)
-         break;
+      buffer  = StringSubstr(buffer, newline + 1);
+      newline = StringFind(buffer, "\n");
 
-      string line = Trim(StringSubstr(g_socket_buffer, 0, newline));
-      g_socket_buffer = StringSubstr(g_socket_buffer, newline + 1);
-
-      if(line == "" || line == "PONG")
+      if(line == "")
          continue;
+
+      if(line == "PONG")
+      {
+         g_server_pongs = true;
+         continue;
+      }
 
       if(line == "AUTH_OK")
       {
+         g_link_ok = true;
+
          Info(StringFormat("SOCKET AUTH OK | login=%I64d | server=%s",
                            (long)AccountInfoInteger(ACCOUNT_LOGIN),
                            AccountInfoString(ACCOUNT_SERVER)));
@@ -530,16 +580,38 @@ void ReadSignalSocket()
       {
          Info("SOCKET AUTH FAILED: sai SOCKET_TOKEN");
          CloseSignalSocket("authentication failed");
+         g_next_connect_ms = GetTickCount64() + AUTH_RETRY_MS;
          return;
       }
 
       ProcessSignalJson(line);
    }
 
-   datetime now = TimeLocal();
+   if(failure != "")
+      CloseSignalSocket(failure);
 
-   if(now - g_last_heartbeat >= 20 && SendSocketLine("PING"))
-      g_last_heartbeat = now;
+   if(g_socket == INVALID_HANDLE)
+      return;
+
+   g_socket_buffer = buffer;   // phần dòng chưa nhận đủ, chờ gói sau
+
+   ulong nowMs = GetTickCount64();
+
+   // Server vẫn hay trả PONG mà giờ im: kết nối chết ngầm, SocketIsConnected vẫn báo còn nối.
+   // Không nối lại thì EA ngồi im và lỡ hết lệnh.
+   if(g_server_pongs && g_ping_waiting_ms > 0 && nowMs - g_ping_waiting_ms >= PONG_TIMEOUT_MS)
+   {
+      CloseSignalSocket("server không trả lời PING");
+      return;
+   }
+
+   if(nowMs - g_last_ping_ms >= PING_INTERVAL_MS && SendSocketLine("PING"))
+   {
+      g_last_ping_ms = nowMs;
+
+      if(g_ping_waiting_ms == 0)
+         g_ping_waiting_ms = nowMs;
+   }
 }
 
 //================ SIMPLE JSON PARSER =================//
@@ -624,10 +696,203 @@ bool IsLevelValid(const string symbol,
                       : (level >= currentPrice + minimumDistance);
 }
 
+//================ GỬI HÀNG LOẠT =================//
+// Đóng, hủy, dời SL/TP đều là làm cùng một việc cho nhiều ticket, nên dùng chung chỗ gửi và thử lại.
+
+enum ENUM_JOB
+{
+   JOB_CLOSE,
+   JOB_CANCEL,
+   JOB_MODIFY
+};
+
+struct TradeJob
+{
+   ulong  ticket;
+   double sl;        // sl, tp: chỉ dùng cho JOB_MODIFY
+   double tp;
+   bool   pending;   // còn phải làm
+};
+
+void AddJob(TradeJob &jobs[], const ulong ticket, const double sl = 0.0, const double tp = 0.0)
+{
+   int n = ArraySize(jobs);
+
+   ArrayResize(jobs, n + 1, 32);
+
+   jobs[n].ticket  = ticket;
+   jobs[n].sl      = sl;
+   jobs[n].tp      = tp;
+   jobs[n].pending = true;
+}
+
+bool IsHedgingAccount()
+{
+   return (ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE)
+          == ACCOUNT_MARGIN_MODE_RETAIL_HEDGING;
+}
+
+// Lỗi nhất thời, gửi lại có thể được. Các lỗi khác (thị trường đóng cửa, SL sai...) gửi lại cũng vô ích.
+bool IsTemporaryError(const uint retcode)
+{
+   switch(retcode)
+   {
+      case TRADE_RETCODE_REQUOTE:
+      case TRADE_RETCODE_REJECT:
+      case TRADE_RETCODE_PLACED:
+      case TRADE_RETCODE_DONE_PARTIAL:
+      case TRADE_RETCODE_ERROR:
+      case TRADE_RETCODE_TIMEOUT:
+      case TRADE_RETCODE_INVALID_PRICE:
+      case TRADE_RETCODE_PRICE_CHANGED:
+      case TRADE_RETCODE_PRICE_OFF:
+      case TRADE_RETCODE_TOO_MANY_REQUESTS:
+      case TRADE_RETCODE_LOCKED:
+      case TRADE_RETCODE_CONNECTION:
+      case TRADE_RETCODE_CLOSE_ORDER_EXIST:
+         return true;
+   }
+
+   return false;
+}
+
+// Việc này xong chưa, xét theo trạng thái thật trên tài khoản.
+bool IsJobDone(const ENUM_JOB kind, const TradeJob &job)
+{
+   if(kind == JOB_CANCEL)
+      return !OrderSelect(job.ticket);
+
+   if(!PositionSelectByTicket(job.ticket))
+      return true;   // không còn position: vừa đóng xong, hoặc vừa tự chạm SL/TP
+
+   if(kind == JOB_CLOSE)
+      return false;
+
+   double halfPoint = SymbolInfoDouble(PositionGetString(POSITION_SYMBOL), SYMBOL_POINT) * 0.5;
+
+   return MathAbs(PositionGetDouble(POSITION_SL) - job.sl) < halfPoint &&
+          MathAbs(PositionGetDouble(POSITION_TP) - job.tp) < halfPoint;
+}
+
+// Gạch tên những việc đã xong, trả về số việc vừa gạch.
+int SweepJobs(const ENUM_JOB kind, TradeJob &jobs[])
+{
+   int finished = 0;
+
+   for(int i = ArraySize(jobs) - 1; i >= 0; i--)
+   {
+      if(!jobs[i].pending || !IsJobDone(kind, jobs[i]))
+         continue;
+
+      jobs[i].pending = false;
+      finished++;
+   }
+
+   return finished;
+}
+
+bool SendJob(const ENUM_JOB kind, const TradeJob &job)
+{
+   if(kind == JOB_CLOSE)
+      return trade.PositionClose(job.ticket);
+
+   if(kind == JOB_CANCEL)
+      return trade.OrderDelete(job.ticket);
+
+   return trade.PositionModify(job.ticket, job.sl, job.tp);
+}
+
+// Làm hết các việc trong jobs, trả về số việc xong.
+// Từ 2 việc trở lên thì lượt đầu gửi async: bắn cả loạt, không chờ broker trả lời từng cái,
+// nên đóng 10 position mất gần bằng đóng 1 cái. Cái nào còn sót thì các lượt sau gửi lại lần lượt.
+int RunJobs(const ENUM_JOB kind, const string name, TradeJob &jobs[])
+{
+   int total = ArraySize(jobs);
+   int done  = 0;
+   int left  = total;
+
+   // Tài khoản netting: lỡ đóng trùng là thành mở ngược chiều => chỉ gửi đúng một lần, không async.
+   bool repeatable = (kind != JOB_CLOSE || IsHedgingAccount());
+   int  attempts   = repeatable ? SEND_ATTEMPTS : 1;
+
+   for(int attempt = 1; attempt <= attempts && left > 0; attempt++)
+   {
+      bool async = (repeatable && attempt == 1 && total > 1);
+
+      if(attempt > 1)
+      {
+         Sleep(RETRY_PAUSE_MS);
+
+         int late = SweepJobs(kind, jobs);
+         done += late;
+         left -= late;
+      }
+
+      trade.SetAsyncMode(async);
+
+      for(int i = 0; i < total; i++)
+      {
+         if(!jobs[i].pending)
+            continue;
+
+         ResetLastError();
+
+         bool ok      = SendJob(kind, jobs[i]);
+         uint retcode = trade.ResultRetcode();
+
+         if(ok && async)
+            continue;   // mới chỉ là đã gửi đi, kết quả thật xem ở bước chờ bên dưới
+
+         if((ok && (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_NO_CHANGES)) ||
+            IsJobDone(kind, jobs[i]))
+         {
+            jobs[i].pending = false;
+            done++;
+            left--;
+            continue;
+         }
+
+         Info(StringFormat("%s FAIL | lần %d/%d | ticket=%I64u | ret=%u | %s | error=%d",
+                           name, attempt, attempts, jobs[i].ticket, retcode,
+                           trade.ResultRetcodeDescription(), GetLastError()));
+
+         if(!IsTemporaryError(retcode))
+         {
+            jobs[i].pending = false;
+            left--;
+         }
+      }
+
+      trade.SetAsyncMode(false);
+
+      if(!async)
+         continue;
+
+      ulong markMs = GetTickCount64();
+      ulong waitMs = ASYNC_FIRST_MS;
+
+      while(left > 0 && !IsStopped() && GetTickCount64() - markMs < waitMs)
+      {
+         Sleep(10);
+
+         int finished = SweepJobs(kind, jobs);
+
+         if(finished == 0)
+            continue;
+
+         done  += finished;
+         left  -= finished;
+         markMs = GetTickCount64();
+         waitMs = ASYNC_IDLE_MS;
+      }
+   }
+
+   // Broker trả lời trễ (TIMEOUT) thì việc vẫn có thể đã xong: xét lại lần cuối rồi mới kết luận.
+   return done + SweepJobs(kind, jobs);
+}
+
 //================ SL / TP / BE ALL =================//
 
-// type: "SL" | "TP" | "BE". Áp cho mọi position đang mở trên symbol;
-// position nào mà mức này nằm sai phía thì bỏ qua.
 // Lệnh "ALL BE": tìm offset BE cho symbol của position theo bases/off_<CẶP> trong JSON.
 // Vàng (g_trade_symbol) = XAUUSD; cặp khác: base đầu tiên mà tên symbol bắt đầu bằng nó.
 bool BeOffsetForSymbol(const string posSymbol, const string json, double &offset)
@@ -658,6 +923,8 @@ bool BeOffsetForSymbol(const string posSymbol, const string json, double &offset
    return true;
 }
 
+// type: "SL" | "TP" | "BE". Áp cho mọi position đang mở trên symbol;
+// position nào mà mức này nằm sai phía thì bỏ qua.
 // symbol rỗng = mọi cặp (lệnh ALL). allJson: JSON gốc của "ALL BE" để lấy offset từng cặp.
 int ApplyLevel(const string type, const double requestedPrice, const string symbol, const double beOffset,
                const string allJson = "")
@@ -678,10 +945,9 @@ int ApplyLevel(const string type, const double requestedPrice, const string symb
    bool   allSymbols = (symbol == "");
    bool   touchesSL  = (isBE || isSL);
 
-   int modifiedCount  = 0;
-   int totalPositions = PositionsTotal();
+   TradeJob jobs[];
 
-   for(int i = totalPositions - 1; i >= 0; i--)
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
 
@@ -749,29 +1015,16 @@ int ApplyLevel(const string type, const double requestedPrice, const string symb
          continue;
       }
 
-      double newSL = touchesSL ? target : currentSL;
-      double newTP = touchesSL ? currentTP : target;
-
-      ResetLastError();
-
-      bool ok = trade.PositionModify(ticket, newSL, newTP);
-      uint retcode = trade.ResultRetcode();
-
-      if(!ok || (retcode != TRADE_RETCODE_DONE && retcode != TRADE_RETCODE_NO_CHANGES))
-      {
-         Info(StringFormat("%s FAIL | ticket=%I64u | ret=%u | %s | error=%d",
-                           type, ticket, retcode,
-                           trade.ResultRetcodeDescription(), GetLastError()));
-         continue;
-      }
-
-      modifiedCount++;
+      AddJob(jobs, ticket, touchesSL ? target : currentSL, touchesSL ? currentTP : target);
    }
+
+   int modifiedCount = RunJobs(JOB_MODIFY, type, jobs);
+   int failed        = ArraySize(jobs) - modifiedCount;
 
    int logDigits = allSymbols ? 5 : (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
 
-   Info(StringFormat("%s ALL | symbol=%s | price=%.*f | modified=%d",
-                     type, allSymbols ? "ALL" : symbol, logDigits, requestedPrice, modifiedCount));
+   Info(StringFormat("%s ALL | symbol=%s | price=%.*f | modified=%d | failed=%d",
+                     type, allSymbols ? "ALL" : symbol, logDigits, requestedPrice, modifiedCount, failed));
 
    return modifiedCount;
 }
@@ -781,8 +1034,7 @@ int ApplyLevel(const string type, const double requestedPrice, const string symb
 // Chỉ hủy Buy Limit / Sell Limit trên symbol (rỗng = mọi cặp). Lệnh Stop, Stop Limit giữ nguyên.
 int CancelPendingOrders(const string symbol)
 {
-   int cancelled = 0;
-   int failed    = 0;
+   TradeJob jobs[];
 
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
@@ -802,17 +1054,22 @@ int CancelPendingOrders(const string symbol)
       if(orderType != ORDER_TYPE_BUY_LIMIT && orderType != ORDER_TYPE_SELL_LIMIT)
          continue;
 
-      ResetLastError();
+      AddJob(jobs, ticket);
+   }
 
-      if(trade.OrderDelete(ticket) && trade.ResultRetcode() == TRADE_RETCODE_DONE)
-         cancelled++;
-      else
-      {
-         failed++;
-         Info(StringFormat("CANCEL FAIL | ticket=%I64u | ret=%u | %s | error=%d",
-                           ticket, trade.ResultRetcode(),
-                           trade.ResultRetcodeDescription(), GetLastError()));
-      }
+   int cancelled = RunJobs(JOB_CANCEL, "CANCEL", jobs);
+   int failed    = ArraySize(jobs) - cancelled;
+
+   // Hết pending chưa chắc là đã hủy: lệnh có thể vừa khớp ngay trước đó và thành position (cùng số ticket).
+   for(int i = ArraySize(jobs) - 1; i >= 0; i--)
+   {
+      ulong ticket = jobs[i].ticket;
+
+      if(OrderSelect(ticket) || !PositionSelectByTicket(ticket))
+         continue;
+
+      cancelled--;
+      Info(StringFormat("CANCEL | ticket=%I64u đã khớp trước khi kịp hủy, giờ là position", ticket));
    }
 
    Info(StringFormat("CANCEL | symbol=%s | ownOnly=%d | cancelled=%d | failed=%d",
@@ -829,8 +1086,7 @@ int ClosePositions(const string side, const string symbol)
    bool onlyBuy  = (side == "BUY");
    bool onlySell = (side == "SELL");
 
-   int closed = 0;
-   int failed = 0;
+   TradeJob jobs[];
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -850,18 +1106,11 @@ int ClosePositions(const string side, const string symbol)
       if((onlyBuy && type != POSITION_TYPE_BUY) || (onlySell && type != POSITION_TYPE_SELL))
          continue;
 
-      ResetLastError();
-
-      if(trade.PositionClose(ticket) && trade.ResultRetcode() == TRADE_RETCODE_DONE)
-         closed++;
-      else
-      {
-         failed++;
-         Info(StringFormat("CLOSE FAIL | ticket=%I64u | ret=%u | %s | error=%d",
-                           ticket, trade.ResultRetcode(),
-                           trade.ResultRetcodeDescription(), GetLastError()));
-      }
+      AddJob(jobs, ticket);
    }
+
+   int closed = RunJobs(JOB_CLOSE, "CLOSE", jobs);
+   int failed = ArraySize(jobs) - closed;
 
    Info(StringFormat("CLOSE | side=%s | symbol=%s | ownOnly=%d | closed=%d | failed=%d",
                      (onlyBuy || onlySell) ? side : "ALL", symbol == "" ? "ALL" : symbol,
@@ -886,6 +1135,10 @@ string ExpiryVarName(const ulong ticket)
 
 void CheckManagedExpiry()
 {
+   // Chưa nối được broker: không hủy được lệnh, mà danh sách lệnh cũng có thể đang trống.
+   if(!(bool)TerminalInfoInteger(TERMINAL_CONNECTED))
+      return;
+
    string   prefix = ExpiryVarPrefix();
    datetime now    = TimeTradeServer();
 
@@ -896,16 +1149,18 @@ void CheckManagedExpiry()
       if(StringFind(name, prefix) != 0)
          continue;
 
-      ulong ticket = (ulong)StringToInteger(StringSubstr(name, StringLen(prefix)));
+      ulong    ticket   = (ulong)StringToInteger(StringSubstr(name, StringLen(prefix)));
+      datetime deadline = (datetime)GlobalVariableGet(name);
 
-      // Đã khớp / đã hủy => không còn pending
       if(ticket == 0 || !OrderSelect(ticket))
       {
-         GlobalVariableDel(name);
+         // Không thấy lệnh chưa chắc là lệnh đã hết: MT5 vừa mở lại thì danh sách lệnh chưa tải xong.
+         // Xóa hạn lúc đó là lệnh chờ nằm lại mãi. Chỉ xóa khi lịch sử xác nhận lệnh đã khớp / đã hủy.
+         if(ticket == 0 || HistoryOrderSelect(ticket) || now > deadline + EXPIRY_KEEP_SEC)
+            GlobalVariableDel(name);
+
          continue;
       }
-
-      datetime deadline = (datetime)GlobalVariableGet(name);
 
       if(now < deadline)
          continue;
@@ -916,12 +1171,17 @@ void CheckManagedExpiry()
       {
          GlobalVariableDel(name);
          Info(StringFormat("EXPIRED (EA) | ticket=%I64u | hạn %s", ticket, TimeToString(deadline, TIME_DATE | TIME_SECONDS)));
+         continue;
       }
-      else
-      {
-         Info(StringFormat("EXPIRE FAIL | ticket=%I64u | ret=%u | %s | error=%d",
-                           ticket, trade.ResultRetcode(), trade.ResultRetcodeDescription(), GetLastError()));
-      }
+
+      // Hủy không được (hay gặp nhất: thị trường đóng cửa) thì dời hạn một chút, không gửi dồn dập mỗi giây.
+      uint retcode = trade.ResultRetcode();
+      int  waitSec = (retcode == TRADE_RETCODE_MARKET_CLOSED) ? 60 : 5;
+
+      Info(StringFormat("EXPIRE FAIL | ticket=%I64u | ret=%u | %s | error=%d | thử lại sau %d giây",
+                        ticket, retcode, trade.ResultRetcodeDescription(), GetLastError(), waitSec));
+
+      GlobalVariableSet(name, (double)(now + waitSec));
    }
 }
 
@@ -952,12 +1212,15 @@ bool PlaceLimit(const bool isBuy,
 
    bool ok = trade.OrderOpen(symbol, orderType, lot, 0.0, entry, stopLoss, takeProfit, timeType, expiry, COMMENT_TXT);
 
-   // Broker không nhận expiry (hạn quá ngắn / không hỗ trợ) => đặt GTC rồi EA tự hủy khi tới hạn
-   if(!ok && timeType == ORDER_TIME_SPECIFIED)
-   {
-      uint   rejRet  = trade.ResultRetcode();
-      string rejDesc = trade.ResultRetcodeDescription();
+   uint   rejRet  = trade.ResultRetcode();
+   string rejDesc = trade.ResultRetcodeDescription();
 
+   // Broker không nhận expiry (hạn quá ngắn / không hỗ trợ) => đặt GTC rồi EA tự hủy khi tới hạn.
+   // Chỉ đặt lại khi broker trả lời dứt khoát là từ chối. Gặp TIMEOUT thì lệnh có thể đã nằm trên server rồi,
+   // đặt lại là thành 2 lệnh, gấp đôi risk.
+   if(!ok && timeType == ORDER_TIME_SPECIFIED &&
+      (rejRet == TRADE_RETCODE_INVALID_EXPIRATION || rejRet == TRADE_RETCODE_INVALID || rejRet == TRADE_RETCODE_REJECT))
+   {
       ResetLastError();
 
       ok = trade.OrderOpen(symbol, orderType, lot, 0.0, entry, stopLoss, takeProfit, ORDER_TIME_GTC, 0, COMMENT_TXT);
@@ -966,6 +1229,7 @@ bool PlaceLimit(const bool isBuy,
       {
          ulong ticket = trade.ResultOrder();
          GlobalVariableSet(ExpiryVarName(ticket), (double)expiry);
+         GlobalVariablesFlush();   // ghi xuống đĩa ngay, VPS có sập cũng không mất hạn
          managedExpiry = true;
 
          Info(StringFormat("LIMIT expiry bị từ chối (ret=%u | %s) -> GTC, EA tự hủy ticket=%I64u lúc %s",
@@ -974,6 +1238,35 @@ bool PlaceLimit(const bool isBuy,
    }
 
    return ok;
+}
+
+// Giá hiện tại của symbol. Cặp vừa thêm vào Market Watch có thể chưa có giá, hoặc còn giữ giá cũ từ lần trước,
+// nên chờ tối đa TICK_WAIT_MS. ageSec = giá này cũ hơn báo giá mới nhất của terminal bao nhiêu giây.
+bool GetTick(const string symbol, MqlTick &tick, long &ageSec)
+{
+   bool  ok      = false;
+   ulong startMs = GetTickCount64();
+
+   do
+   {
+      ok     = SymbolInfoTick(symbol, tick) && tick.ask > 0.0 && tick.bid > 0.0;
+      ageSec = ok ? (long)(TimeCurrent() - tick.time) : 0;
+
+      if(ok && ageSec <= TICK_MAX_AGE_SEC)
+         return true;
+
+      Sleep(50);
+   }
+   while(!IsStopped() && GetTickCount64() - startMs < TICK_WAIT_MS);
+
+   return ok;
+}
+
+// Giá vừa chạy đúng lúc gửi. Broker chắc chắn chưa đặt lệnh, nên lấy giá mới rồi gửi lại được.
+bool IsPriceMoved(const uint retcode)
+{
+   return retcode == TRADE_RETCODE_REQUOTE   || retcode == TRADE_RETCODE_PRICE_CHANGED ||
+          retcode == TRADE_RETCODE_PRICE_OFF || retcode == TRADE_RETCODE_INVALID_PRICE;
 }
 
 // BUY/SELL: đặt LIMIT tại entry. Nếu giá đã đi qua entry theo hướng có lợi
@@ -1014,64 +1307,124 @@ void PlaceSignalOrder(const bool isBuy, const string json, const string symbol)
    sl    = NormalizePrice(symbol, sl);
    tp    = (tp > 0.0) ? NormalizePrice(symbol, tp) : 0.0;
 
-   MqlTick tick;
-
-   if(!SymbolInfoTick(symbol, tick) || tick.ask <= 0.0 || tick.bid <= 0.0)
+   if(isBuy ? (sl >= entry) : (sl <= entry))
    {
-      Info(StringFormat("REJECTED | id=%s | không lấy được giá hiện tại", id));
-      return;
-   }
-
-   double minDistance = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * SymbolInfoDouble(symbol, SYMBOL_POINT);
-   double marketPrice = isBuy ? tick.ask : tick.bid;
-
-   // LIMIT chỉ hợp lệ khi entry nằm dưới Ask (BUY) / trên Bid (SELL) ít nhất stops level
-   bool   useMarket = isBuy ? (entry > tick.ask - minDistance) : (entry < tick.bid + minDistance);
-   double price     = useMarket ? marketPrice : entry;
-
-   if(isBuy ? (sl >= price) : (sl <= price))
-   {
-      Info(StringFormat("REJECTED | id=%s | %s | giá %.*f đã chạm/vượt SL %.*f", id, side, digits, price, digits, sl));
+      Info(StringFormat("REJECTED | id=%s | %s | SL %.*f nằm sai phía entry %.*f", id, side, digits, sl, digits, entry));
       return;
    }
 
    string currency    = AccountInfoString(ACCOUNT_CURRENCY);
    double riskAccount = risk * RiskCurrencyFactor();
-   double lossPerLot  = 0.0;
-   double lot         = CalcLotForRisk(symbol, isBuy, price, sl, riskAccount, lossPerLot);
+   double minDistance = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL) * SymbolInfoDouble(symbol, SYMBOL_POINT);
 
-   if(lot <= 0.0)
+   // Giá chạy đúng lúc gửi thì làm lại từ đầu với giá mới: xét lại MARKET / LIMIT, tính lại lot.
+   for(int attempt = 1; attempt <= SEND_ATTEMPTS; attempt++)
    {
-      double minLot = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+      if(attempt > 1)
+         Sleep(RETRY_PAUSE_MS);
 
-      Info(StringFormat("REJECTED | id=%s | lot < min | risk=%.2f %s | minLot=%.3f cần risk=%.2f %s",
-                        id, riskAccount, currency, minLot, minLot * lossPerLot, currency));
-      return;
+      MqlTick tick;
+      long    ageSec = 0;
+
+      if(!GetTick(symbol, tick, ageSec))
+      {
+         Info(StringFormat("REJECTED | id=%s | không lấy được giá hiện tại", id));
+         return;
+      }
+
+      // LIMIT chỉ hợp lệ khi entry nằm dưới Ask (BUY) / trên Bid (SELL) ít nhất stops level
+      bool   useMarket = isBuy ? (entry >= tick.ask || entry > tick.ask - minDistance)
+                               : (entry <= tick.bid || entry < tick.bid + minDistance);
+      double price     = useMarket ? (isBuy ? tick.ask : tick.bid) : entry;
+
+      if(useMarket && ageSec > TICK_MAX_AGE_SEC)
+      {
+         Info(StringFormat("REJECTED | id=%s | giá của %s đã cũ %I64d giây, không dùng để tính lot MARKET được", id, symbol, ageSec));
+         return;
+      }
+
+      if(isBuy ? (sl >= price) : (sl <= price))
+      {
+         Info(StringFormat("REJECTED | id=%s | %s | giá %.*f đã chạm/vượt SL %.*f", id, side, digits, price, digits, sl));
+         return;
+      }
+
+      double lossPerLot = LossPerLot(symbol, isBuy, price, sl);
+
+      if(lossPerLot <= 0.0)
+      {
+         Info(StringFormat("REJECTED | id=%s | không tính được số tiền lỗ mỗi lot", id));
+         return;
+      }
+
+      double volume = riskAccount / lossPerLot;
+      bool   capped = false;
+
+      // Giá còn cách SL 1/10 quãng đường gốc thì lot theo risk gấp 10 lần: chặn lại theo lot của entry gốc.
+      if(useMarket && MARKET_LOT_CAP > 0.0)
+      {
+         double lossAtEntry = LossPerLot(symbol, isBuy, entry, sl);
+         double maxVolume   = (lossAtEntry > 0.0) ? MARKET_LOT_CAP * riskAccount / lossAtEntry : volume;
+
+         // Không chặn xuống dưới lot tối thiểu, kẻo lệnh đủ risk lại bị bỏ.
+         maxVolume = MathMax(maxVolume, SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN));
+
+         if(volume > maxVolume)
+         {
+            volume = maxVolume;
+            capped = true;
+         }
+      }
+
+      double lot = FloorVolume(symbol, volume);
+
+      if(lot <= 0.0)
+      {
+         double minLot = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+
+         Info(StringFormat("REJECTED | id=%s | lot < min | risk=%.2f %s | minLot=%.3f cần risk=%.2f %s",
+                           id, riskAccount, currency, minLot, minLot * lossPerLot, currency));
+         return;
+      }
+
+      ResetLastError();
+
+      bool managedExpiry = false;
+      bool ok = useMarket
+         ? (isBuy ? trade.Buy(lot, symbol, 0.0, sl, tp, COMMENT_TXT)
+                  : trade.Sell(lot, symbol, 0.0, sl, tp, COMMENT_TXT))
+         : PlaceLimit(isBuy, symbol, lot, entry, sl, tp, expMin, managedExpiry);
+
+      uint retcode = trade.ResultRetcode();
+
+      if(ok && (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_PLACED || retcode == TRADE_RETCODE_DONE_PARTIAL))
+      {
+         // MARKET: ghi theo giá khớp thật nếu broker có trả về
+         if(useMarket && trade.ResultPrice() > 0.0)
+         {
+            price      = trade.ResultPrice();
+            lossPerLot = LossPerLot(symbol, isBuy, price, sl);
+         }
+
+         Info(StringFormat("TRADE OK | id=%s | %s %s | ticket=%I64u | %s | lot=%.3f%s | entry=%.*f | sl=%.*f | tp=%.*f | risk=%.2f/%.2f %s | exp=%s",
+                           id, side, useMarket ? "MARKET" : "LIMIT", trade.ResultOrder(), symbol,
+                           lot, capped ? " (bị chặn bởi MARKET_LOT_CAP)" : "",
+                           digits, price, digits, sl, digits, tp,
+                           lot * lossPerLot, riskAccount, currency,
+                           useMarket ? "-" : (expMin > 0 ? IntegerToString(expMin) + "m" + (managedExpiry ? " (EA tự hủy)" : "") : "GTC")));
+         return;
+      }
+
+      bool uncertain = (retcode == TRADE_RETCODE_TIMEOUT || retcode == TRADE_RETCODE_CONNECTION);
+
+      Info(StringFormat("TRADE FAIL | id=%s | %s %s | lần %d/%d | lot=%.3f | ret=%u | %s | error=%d%s",
+                        id, side, useMarket ? "MARKET" : "LIMIT", attempt, SEND_ATTEMPTS, lot, retcode,
+                        trade.ResultRetcodeDescription(), GetLastError(),
+                        uncertain ? " | CHƯA CHẮC là hỏng, lệnh có thể đã vào: xem tab Trade trước khi gửi lại" : ""));
+
+      if(!IsPriceMoved(retcode))
+         return;
    }
-
-   ResetLastError();
-
-   bool managedExpiry = false;
-   bool ok = useMarket
-      ? (isBuy ? trade.Buy(lot, symbol, 0.0, sl, tp, COMMENT_TXT)
-               : trade.Sell(lot, symbol, 0.0, sl, tp, COMMENT_TXT))
-      : PlaceLimit(isBuy, symbol, lot, entry, sl, tp, expMin, managedExpiry);
-
-   uint retcode = trade.ResultRetcode();
-
-   if(!ok || (retcode != TRADE_RETCODE_DONE && retcode != TRADE_RETCODE_PLACED))
-   {
-      Info(StringFormat("TRADE FAIL | id=%s | %s %s | lot=%.3f | ret=%u | %s | error=%d",
-                        id, side, useMarket ? "MARKET" : "LIMIT", lot, retcode,
-                        trade.ResultRetcodeDescription(), GetLastError()));
-      return;
-   }
-
-   Info(StringFormat("TRADE OK | id=%s | %s %s | ticket=%I64u | %s | lot=%.3f | entry=%.*f | sl=%.*f | tp=%.*f | risk=%.2f/%.2f %s | exp=%s",
-                     id, side, useMarket ? "MARKET" : "LIMIT", trade.ResultOrder(), symbol, lot,
-                     digits, price, digits, sl, digits, tp,
-                     lot * lossPerLot, riskAccount, currency,
-                     useMarket ? "-" : (expMin > 0 ? IntegerToString(expMin) + "m" + (managedExpiry ? " (EA tự hủy)" : "") : "GTC")));
 }
 
 //================ SIGNAL DISPATCH =================//
@@ -1156,9 +1509,9 @@ int OnInit()
       return INIT_PARAMETERS_INCORRECT;
    }
 
-   if(MAX_RISK_MONEY < 0.0 || RISK_CURRENCY_FACTOR < 0.0)
+   if(MAX_RISK_MONEY < 0.0 || RISK_CURRENCY_FACTOR < 0.0 || MARKET_LOT_CAP < 0.0)
    {
-      Print("MAX_RISK_MONEY và RISK_CURRENCY_FACTOR phải >= 0");
+      Print("MAX_RISK_MONEY, RISK_CURRENCY_FACTOR và MARKET_LOT_CAP phải >= 0");
       return INIT_PARAMETERS_INCORRECT;
    }
 
@@ -1186,6 +1539,9 @@ int OnInit()
                      RiskCurrencyFactor(),
                      MAX_RISK_MONEY));
 
+   // Vừa đổi input (vd. sửa lại token) thì nối ngay, không chờ hết thời gian nghỉ của lần lỗi trước.
+   g_next_connect_ms     = 0;
+   g_connect_fail_logged = false;
    ConnectSignalSocket();
 
    return INIT_SUCCEEDED;
@@ -1231,7 +1587,7 @@ void OnTimer()
       g_last_second          = 0;   // tick sau dò lại symbol vàng ngay
       ArrayResize(g_sym_base, 0);
       ArrayResize(g_sym_real, 0);
-      g_last_connect_attempt = 0;
+      g_next_connect_ms      = 0;
       g_pending_chart        = FORCE_GOLD_CHART;
 
       CloseSignalSocket("account changed");
@@ -1272,10 +1628,10 @@ void OnTimer()
          Log(StringFormat("CHART RECOVERY COMPLETED | chartSymbol=%s | tradeSymbol=%s",
                           Symbol(), g_trade_symbol));
       }
+
+      // Trước ReadSignalSocket: server tắt thì mỗi lần thử nối lại có thể mất tới 2 giây.
+      CheckManagedExpiry();
    }
 
    ReadSignalSocket();
-
-   if(everySecond)
-      CheckManagedExpiry();
 }
