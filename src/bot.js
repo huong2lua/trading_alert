@@ -1,11 +1,13 @@
 import { bot } from './outputs/telegram.js';
 import { esc, hhmm } from './format.js';
 import { TELEGRAM_OWNER_ID, BRIDGE_SYMBOLS, TRADE_MAX_AGE_SEC } from './config.js';
-import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
-import { broadcast, listClients, log } from './bridge/tcp.js';
+import { parseCommand, describe, describeLine, orderKeyboard } from './bridge/command.js';
+import { listClients } from './bridge/tcp.js';
+import { sendToEas } from './bridge/dispatch.js';
 import { getTpR, setTpR, getExpMin, setExpMin, getAutoBeMin, setAutoBeMin } from './settings.js';
-import { scheduleAutoBe, cancelAllAutoBe, pendingAutoBe } from './bridge/autobe.js';
+import { cancelAllAutoBe, pendingAutoBe } from './bridge/autobe.js';
 import { cisdCommand } from './autotrade.js';
+import { slWarning } from './slwarn.js';
 
 const HTML = { parse_mode: 'HTML' };
 
@@ -114,22 +116,23 @@ bot.on('message:text', async (ctx) => {
     // Telegram giữ tin tới 24 giờ: bot vừa khởi động lại thì không bắn lệnh gửi từ lúc bot còn tắt
     const age = Math.floor(Date.now() / 1000) - ctx.message.date;
     if (age > TRADE_MAX_AGE_SEC) {
-      console.warn(`[BRIDGE] Bỏ lệnh cũ ${age}s: ${describe(cmd).replace(/\n/g, ' | ')}`);
+      console.warn(`[BRIDGE] Bỏ lệnh cũ ${age}s: ${describeLine(cmd)}`);
       const at = hhmm(new Date(ctx.message.date * 1000));
       return void (await ctx.reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi EA.`, { ...HTML, ...replyTo }));
     }
 
-    const lines = toEaLines(cmd);
-    const sent = broadcast(lines, cmd.target ?? null);
-    log(`${describe(cmd)} -> ${sent} EA`, JSON.stringify(lines));
-    if (sent > 0) scheduleAutoBe(cmd); // /autobe bật => N phút sau tự gửi BE
+    const sent = sendToEas(cmd); // lệnh vào tới EA + /autobe bật => tự hẹn BE
 
-    await ctx.reply(
+    const result =
       sent > 0
         ? `✅ ${esc(describe(cmd))} → ${sent} EA`
         : cmd.target
           ? `Không có EA nào có id <b>@${esc(cmd.target)}</b> đang kết nối.`
-          : 'Không có EA nào đang kết nối.',
+          : 'Không có EA nào đang kết nối.';
+    const warn = slWarning(cmd); // lệnh Close/Good có SL ngắn: chỉ nhắc, lệnh đã gửi
+
+    await ctx.reply(
+      warn ? `${result}\n${warn}` : result,
       {
         ...HTML,
         ...replyTo,

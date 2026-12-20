@@ -1,6 +1,5 @@
 import {
   TIMEFRAME,
-  TELEGRAM_OWNER_ID,
   TRADE_MAX_AGE_SEC,
   DEFAULT_RISK_USD,
   ARM_DEFAULT_HOURS,
@@ -10,15 +9,16 @@ import {
 } from './config.js';
 import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText, makePlan } from './orders.js';
 import { getTpR, getExpMin, validExp, normExp, EXP_MAX, validTpR, TP_R_MIN, TP_R_MAX } from './settings.js';
-import { parseCommand, toEaLines, describe, orderKeyboard } from './bridge/command.js';
-import { broadcast, countClients, log } from './bridge/tcp.js';
-import { scheduleAutoBe } from './bridge/autobe.js';
-import { sendTelegram } from './outputs/telegram.js';
+import { parseCommand, describe, describeLine, orderKeyboard } from './bridge/command.js';
+import { countClients } from './bridge/tcp.js';
+import { sendToEas } from './bridge/dispatch.js';
+import { notifyOwner } from './outputs/telegram.js';
+import { slWarning } from './slwarn.js';
 import { tagged } from './log.js';
 import { esc, hhmm, ddmm } from './format.js';
 import { isGoldMarketOpen } from './market.js';
 import { round } from './utils.js';
-import { readJson, writeJson } from './storage.js';
+import { readJson, tryWriteJson } from './storage.js';
 
 // =====================
 // Hẹn tự vào lệnh khi nến vừa đóng tạo CISD (lệnh /cisd, chỉ chủ bot, chat riêng).
@@ -53,20 +53,8 @@ const expText = (v) => (v > 0 ? `${v}p` : 'GTC');
 // "CISD TĂNG M15 ➜ BUY Good + Deep"
 const armTitle = (a) => `${CISD_NAME[a.side]} ${TF_LABEL} ➜ ${a.side} ${a.opts.map((o) => ARM_OPTION_NAME[o]).join(' + ')}`;
 
-// Tin riêng cho chủ bot, xếp hàng gửi lần lượt để đúng thứ tự (sendTelegram không throw => chuỗi không bao giờ đứt).
-// Không có TELEGRAM_OWNER_ID thì bỏ
-let outbox = Promise.resolve();
-const notify = (text, { replyMarkup, silent = false } = {}) => {
-  if (!TELEGRAM_OWNER_ID) return;
-  outbox = outbox.then(() => sendTelegram(text, { chatId: TELEGRAM_OWNER_ID, replyMarkup, silent }));
-};
-
 function save() {
-  try {
-    writeJson(FILE, arms, 2);
-  } catch (err) {
-    console.error('[CISD] Không ghi được', FILE, err.message);
-  }
+  tryWriteJson(FILE, arms, 2);
 }
 
 // Hẹn tới hạn => tự hủy và báo, đúng giờ kể cả lúc thị trường đóng (không chờ nến)
@@ -86,7 +74,7 @@ function expire(side, arm) {
   if (arms[side] !== arm) return; // đã bắn, hủy hoặc bị thay
   setArm(side, null);
   info(`Hết hạn hẹn ${armTitle(arm)}`);
-  notify(`⌛ Hết hạn hẹn ${armTitle(arm)} (chưa có tín hiệu)`);
+  notifyOwner(`⌛ Hết hạn hẹn ${armTitle(arm)} (chưa có tín hiệu)`);
 }
 
 /**
@@ -184,7 +172,7 @@ export function armOrders(arm, r, tpR) {
   });
 }
 
-// Gửi lệnh từng kiểu entry của hẹn tới EA ngay (broadcast đồng bộ), mỗi kiểu 1 tin báo chủ bot (vào hàng đợi)
+// Gửi lệnh từng kiểu entry của hẹn tới EA ngay (sendToEas đồng bộ, tự hẹn BE nếu /autobe bật), mỗi kiểu 1 tin báo chủ bot (vào hàng đợi)
 function fire(arm, r) {
   const where = `${arm.side === 'BUY' ? 'trên' : 'dưới'} <code>${r.cisdLevel}</code>`;
   const head = (opt) =>
@@ -192,18 +180,17 @@ function fire(arm, r) {
   for (const o of armOrders(arm, r, arm.x ?? getTpR())) {
     if (o.error) {
       info(`${armTitle(arm)}: lệnh ${o.opt} không hợp lệ (${o.error}), không gửi: ${o.text}`);
-      notify(`${head(o.opt)}\n⚠️ Lệnh không hợp lệ: ${esc(o.error)}\n<code>${esc(o.text)}</code>\nKHÔNG gửi EA.`);
+      notifyOwner(`${head(o.opt)}\n⚠️ Lệnh không hợp lệ: ${esc(o.error)}\n<code>${esc(o.text)}</code>\nKHÔNG gửi EA.`);
       continue;
     }
-    const lines = toEaLines(o.cmd);
-    const sent = broadcast(lines, o.cmd.target ?? null);
-    info(`${armTitle(arm)}: ${describe(o.cmd).replace(/\n/g, ' | ')} -> ${sent} EA`);
-    log(JSON.stringify(lines));
-    if (sent > 0) scheduleAutoBe(o.cmd); // /autobe bật => N phút sau tự gửi BE
+    const sent = sendToEas(o.cmd);
+    info(`${armTitle(arm)}: ${describeLine(o.cmd)} -> ${sent} EA`);
     const body = esc(describe(o.cmd));
+    const warn = slWarning(o.cmd); // SL ngắn: chỉ nhắc, lệnh đã gửi
     const noEa = o.cmd.target ? `Không có EA @${esc(o.cmd.target)} nào đang kết nối` : 'Không có EA nào đang kết nối';
-    notify(
-      sent > 0 ? `${head(o.opt)}\n✅ ${body} → ${sent} EA` : `${head(o.opt)}\n⚠️ ${body}\n${noEa}: lệnh KHÔNG được gửi, vào tay bằng nút bên dưới.`,
+    const text = sent > 0 ? `${head(o.opt)}\n✅ ${body} → ${sent} EA` : `${head(o.opt)}\n⚠️ ${body}\n${noEa}: lệnh KHÔNG được gửi, vào tay bằng nút bên dưới.`;
+    notifyOwner(
+      warn ? `${text}\n${warn}` : text,
       { replyMarkup: orderKeyboard(o.cmd) }, // nút copy entry / TP / mức R / SL như khi gõ lệnh tay
     );
   }
@@ -237,13 +224,13 @@ export function onClosedCandle(r) {
         arm.reached = true;
         save();
         info(`Giá đã chạm ${LEVEL_OP[side]} ${arm.level}: ${armTitle(arm)}`);
-        notify(`📍 Giá đã chạm ${LEVEL_OP[side]} <code>${arm.level}</code>, hẹn ${armTitle(arm)} giờ chỉ chờ CISD`, { silent: true });
+        notifyOwner(`📍 Giá đã chạm ${LEVEL_OP[side]} <code>${arm.level}</code>, hẹn ${armTitle(arm)} giờ chỉ chờ CISD`, { silent: true });
       }
       if (d.action === 'stale') {
         const late = Number.isFinite(d.lagSec) ? ` ${Math.round(d.lagSec / 60)} phút` : '';
         const why = d.closed ? 'đóng lúc thị trường nghỉ (nghỉ phiên hoặc cuối tuần)' : `báo trễ${late} (nghỉ phiên, cuối tuần hoặc mất kết nối TradingView)`;
         info(`${armTitle(arm)}: CISD nến ${why}, không vào lệnh`);
-        notify(`⚠️ ${CISD_NAME[side]} ${TF_LABEL} (nến ${hhmm(new Date(r.time * 1000))}) ${why} nên KHÔNG tự vào lệnh, hẹn vẫn giữ.`);
+        notifyOwner(`⚠️ ${CISD_NAME[side]} ${TF_LABEL} (nến ${hhmm(new Date(r.time * 1000))}) ${why} nên KHÔNG tự vào lệnh, hẹn vẫn giữ.`);
       }
     }
   } catch (err) {

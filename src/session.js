@@ -3,6 +3,14 @@ import { SYMBOL, TIMEFRAME, HISTORY, ATR_LEN, STALE_TIMEOUT_MS, WATCHDOG_TICK_MS
 import { analyzeClosedCandle } from './analyze.js';
 import { staleWatchdog } from './market.js';
 import { onClosedCandle } from './autotrade.js';
+import { rememberPlans, REMEMBER_CANDLES } from './slwarn.js';
+
+// Bot vừa khởi động/kết nối lại: nhớ lệnh Close/Good của các nến đã đóng gần nhất để cảnh báo SL ngắn vẫn nhận ra
+// lệnh copy từ tin cũ. Không gửi tin, không đụng hẹn /cisd
+function seedPlans(closedCandles) {
+  const n = closedCandles.length;
+  for (let end = Math.max(1, n - REMEMBER_CANDLES + 1); end <= n; end++) rememberPlans(analyzeClosedCandle(closedCandles.slice(0, end)));
+}
 
 /**
  * Một phiên kết nối TradingView cho hẹn /cisd, kết thúc khi kết nối đóng (mất mạng, chart lỗi, treo quá lâu).
@@ -40,15 +48,18 @@ export async function runSession() {
       if (chart.candleCount < ATR_LEN + 2) return; // nến đang chạy + đủ nến đã đóng để tính ATR
       const forming = chart.lastCandle; // mỗi tick chỉ đọc nến cuối, không copy cả mảng
 
-      // Lần đầu: chỉ ghi nhận nến đang chạy
+      // Lần đầu: chỉ ghi nhận nến đang chạy (và nhớ lệnh của các nến đã đóng)
       if (openTime === null) {
         openTime = forming.time;
+        seedPlans(chart.candles.slice(0, -1));
         return;
       }
       // Nến mới mở => nến trước đó vừa đóng
       if (forming.time === openTime) return;
       openTime = forming.time;
-      onClosedCandle(analyzeClosedCandle(chart.candles.slice(0, -1))); // phần tử cuối là nến vừa đóng; không throw
+      const result = analyzeClosedCandle(chart.candles.slice(0, -1)); // phần tử cuối là nến vừa đóng
+      rememberPlans(result); // trước onClosedCandle để lệnh /cisd cũng được cảnh báo SL ngắn
+      onClosedCandle(result); // không throw
     });
 
     // maxBars: kết nối sống nhiều tuần vẫn chỉ giữ HISTORY nến

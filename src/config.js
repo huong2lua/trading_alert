@@ -34,6 +34,8 @@ export const BRIDGE_PORT = 3002;
 export const LOG = process.env.LOG === '1'; // 1 = in log thường (lệnh, EA, CISD, AUTOBE, kết nối lại...); lỗi/cảnh báo/dòng khởi động luôn in
 export const TP_R = 2; // TP lệnh /cisd = entry ± TP_R × khoảng cách SL (mặc định, đổi bằng /tpr)
 export const DEFAULT_RISK_USD = 1; // R mặc định của hẹn /cisd
+// Cảnh báo SL ngắn khi đặt lệnh Close/Good (src/slwarn.js): SL < hệ số × biên độ nến M15 thường có ở giờ đó
+export const SL_WARN = { C: 0.7, G: 0.45 };
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp
 export const AUTO_BE_MINUTES = 0; // tự gửi BE sau N phút kể từ mỗi lệnh vào (0 = tắt), đổi bằng /autobe
 export const AUTO_BE_MAX_MIN = 1440;
