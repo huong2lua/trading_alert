@@ -10,6 +10,7 @@ import { getTpR, setTpR, getExpMin, setExpMin, getAutoBeMin, setAutoBeMin } from
 import { cancelAllAutoBe, pendingAutoBe } from './bridge/autobe.js';
 import { rangeNow } from './range/scheduler.js';
 import { cisdCommand } from './autotrade.js';
+import { slWarning } from './slwarn.js';
 
 const HTML = { parse_mode: 'HTML' };
 
@@ -148,12 +149,16 @@ bot.on('message:text', async (ctx) => {
 
     const sent = sendToEas(cmd); // lệnh vào tới EA + /autobe bật => tự hẹn BE
 
-    await ctx.reply(
+    const result =
       sent > 0
         ? `✅ ${esc(describe(cmd))} → ${sent} EA`
         : cmd.target
           ? `Không có EA nào có id <b>@${esc(cmd.target)}</b> đang kết nối.`
-          : 'Không có EA nào đang kết nối.',
+          : 'Không có EA nào đang kết nối.';
+    const warn = slWarning(cmd); // lệnh Close/Good có SL ngắn: chỉ nhắc, lệnh đã gửi
+
+    await ctx.reply(
+      warn ? `${result}\n${warn}` : result,
       {
         ...HTML,
         ...replyTo,

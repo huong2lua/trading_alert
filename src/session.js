@@ -17,6 +17,7 @@ import { analyzeClosedCandle } from './analyze.js';
 import { staleWatchdog } from './market.js';
 import { formatMessage0, sendTelegram, forwardTelegram, buildKeyboard } from './outputs/telegram.js';
 import { onClosedCandle } from './autotrade.js';
+import { rememberPlans, REMEMBER_CANDLES } from './slwarn.js';
 
 // Gửi tin cho nến vừa đóng; đổi trạng thái, có CISD hoặc có RSI quạt mở thì forward sang kênh B
 function publish(result) {
@@ -32,6 +33,13 @@ function publish(result) {
   }).then((msg) => {
     if ((changed || hasEvent) && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
   });
+}
+
+// Bot vừa khởi động/kết nối lại: nhớ lệnh Close/Good của các nến đã đóng gần nhất để cảnh báo SL ngắn vẫn nhận ra
+// lệnh copy từ tin cũ. Không gửi tin, không đụng hẹn /cisd
+function seedPlans(closedCandles) {
+  const n = closedCandles.length;
+  for (let end = Math.max(1, n - REMEMBER_CANDLES + 1); end <= n; end++) rememberPlans(analyzeClosedCandle(closedCandles.slice(0, end)));
 }
 
 /**
@@ -70,15 +78,17 @@ export async function runSession() {
       if (chart.candleCount < MACD_SLOW + 3) return;
       const forming = chart.lastCandle; // mỗi tick chỉ đọc nến cuối, không copy cả mảng
 
-      // Lần đầu: chỉ ghi nhận nến đang chạy
+      // Lần đầu: chỉ ghi nhận nến đang chạy (và nhớ lệnh của các nến đã đóng)
       if (openTime === null) {
         openTime = forming.time;
+        seedPlans(chart.candles.slice(0, -1));
         return;
       }
       // Nến mới mở => nến trước đó vừa đóng
       if (forming.time === openTime) return;
       openTime = forming.time;
       const result = analyzeClosedCandle(chart.candles.slice(0, -1)); // phần tử cuối là nến vừa đóng
+      rememberPlans(result); // trước onClosedCandle để lệnh /cisd cũng được cảnh báo SL ngắn
       onClosedCandle(result); // hẹn /cisd: gửi lệnh EA trước khi gửi tin để tới EA sớm nhất
       publish(result);
     });

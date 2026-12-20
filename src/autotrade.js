@@ -12,6 +12,7 @@ import { parseCommand, describe, describeLine, orderKeyboard } from './bridge/co
 import { countClients } from './bridge/tcp.js';
 import { sendToEas } from './bridge/dispatch.js';
 import { notifyOwner } from './outputs/telegram.js';
+import { slWarning } from './slwarn.js';
 import { tagged } from './log.js';
 import { esc, hhmm, ddmm } from './calendar/format.js';
 import { round } from './utils.js';
@@ -183,9 +184,11 @@ function fire(arm, r) {
     const sent = sendToEas(o.cmd);
     info(`${armTitle(arm)}: ${describeLine(o.cmd)} -> ${sent} EA`);
     const body = esc(describe(o.cmd));
+    const warn = slWarning(o.cmd); // SL ngắn: chỉ nhắc, lệnh đã gửi
     const noEa = o.cmd.target ? `Không có EA @${esc(o.cmd.target)} nào đang kết nối` : 'Không có EA nào đang kết nối';
+    const text = sent > 0 ? `${head(o.opt)}\n✅ ${body} → ${sent} EA` : `${head(o.opt)}\n⚠️ ${body}\n${noEa}: lệnh KHÔNG được gửi, vào tay bằng nút bên dưới.`;
     notifyOwner(
-      sent > 0 ? `${head(o.opt)}\n✅ ${body} → ${sent} EA` : `${head(o.opt)}\n⚠️ ${body}\n${noEa}: lệnh KHÔNG được gửi, vào tay bằng nút bên dưới.`,
+      warn ? `${text}\n${warn}` : text,
       { replyMarkup: orderKeyboard(o.cmd) }, // nút copy entry / TP / mức R / SL như khi gõ lệnh tay
     );
   }

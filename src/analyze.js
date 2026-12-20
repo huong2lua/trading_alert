@@ -5,6 +5,7 @@ import { calcMacd4C } from './indicators/macd4c.js';
 import { calcCisd } from './indicators/cisd.js';
 import { calcRsiFan } from './indicators/rsi.js';
 import { calcDayLevels } from './indicators/levels.js';
+import { calcHourRange } from './indicators/hourrange.js';
 
 // closedCandles: cũ -> mới, phần tử cuối là nến vừa đóng
 export function analyzeClosedCandle(closedCandles) {
@@ -24,6 +25,7 @@ export function analyzeClosedCandle(closedCandles) {
     ...calcCisd(closedCandles),
     ...calcRsiFan(closedCandles), // RSI/EMA/WMA và tín hiệu quạt mở
     ...calcDayLevels(closedCandles), // PDH/PDL/NYH/NYL của phiên D1 trước
+    ...calcHourRange(closedCandles), // biên độ nến thường có trong 1 giờ tới (cảnh báo SL ngắn)
     ...calcLevels(closed.close, atr),
   };
 }
