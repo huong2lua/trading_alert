@@ -7,7 +7,7 @@ import { listClients } from './bridge/tcp.js';
 import { sendToEas } from './bridge/dispatch.js';
 import { getLiquidityLevels, formatLiqMessage } from './liquidity.js';
 import { getTpR, setTpR, getExpMin, setExpMin, getAutoBeMin, setAutoBeMin } from './settings.js';
-import { cancelAllAutoBe, pendingAutoBe } from './bridge/autobe.js';
+import { cancelAutoBe, oldEas } from './bridge/autobe.js';
 import { rangeNow } from './range/scheduler.js';
 import { cisdCommand } from './autotrade.js';
 import { slWarning } from './slwarn.js';
@@ -50,14 +50,14 @@ const HELP = [
   `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> · <code>XAG CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
   'Gửi riêng 1 MT5: thêm <code>@id</code> cuối lệnh, vd <code>BUY 4146 SL 4140 R25 @B</code> (id = EA_ID hoặc số tài khoản, không ghi = mọi EA)',
   '/ea: xem EA đang kết nối · /exp: xem/đổi expired lệnh',
-  '/autobe: tự gửi BE N phút sau mỗi lệnh vào, vd <code>/autobe 30</code> · tắt: <code>/autobe off</code>',
+  '/autobe: tự BE mỗi lệnh N phút sau khi khớp, vd <code>/autobe 30</code> · tắt: <code>/autobe off</code>',
   '/cisd: hẹn tự vào lệnh khi có CISD, vd <code>/cisd buy g</code> (gõ <code>/cisd</code> để xem cú pháp)',
 ].join('\n');
 
 bot.command('ea', async (ctx) => {
   if (!isOwner(ctx)) return;
-  const list = listClients();
-  await ctx.reply(list.length ? `🖥 EA đang kết nối:\n${list.map((s) => `• ${esc(s)}`).join('\n')}` : 'Không có EA nào đang kết nối.', HTML);
+  const list = listClients().map((c) => `• ${esc(c.label)}${c.autoBe ? '' : ' (bản cũ, chưa tự BE được)'}`);
+  await ctx.reply(list.length ? `🖥 EA đang kết nối:\n${list.join('\n')}` : 'Không có EA nào đang kết nối.', HTML);
 });
 
 // /cisd: xem / đặt / hủy hẹn tự vào lệnh khi nến vừa đóng tạo CISD (src/autotrade.js), chỉ chat riêng
@@ -104,27 +104,26 @@ settingCommand('exp', {
   changed: (old, v) => `✅ Đã đổi thời hạn LIMIT mặc định: ${expText(old)} ➜ <b>${expText(v)}</b>`,
 });
 
-// /autobe: xem; /autobe 30: tự gửi BE 30 phút sau mỗi lệnh vào; /autobe off (hoặc 0): tắt và hủy hẹn đang chờ
-const autoBeText = (v) => (v > 0 ? `BE sau ${v} phút` : 'Tắt');
+// /autobe: xem; /autobe 30: EA tự BE mỗi lệnh 30 phút sau khi khớp; /autobe off (hoặc 0): tắt, EA bỏ hẹn đang chờ
+const autoBeText = (v) => (v > 0 ? `BE ${v} phút sau khi khớp` : 'Tắt');
+const oldEaText = () => {
+  const list = oldEas();
+  return list.length ? `\n⚠️ EA bản cũ, chưa tự BE được: ${esc(list.join(', '))}` : '';
+};
 settingCommand('autobe', {
   parse: (arg) => (/^off$/i.test(arg) ? 0 : /^\d+$/.test(arg) ? Number(arg) : NaN),
   get: getAutoBeMin,
   set: setAutoBeMin,
-  show: (v) => {
-    const n = pendingAutoBe();
-    return [
-      `🔒 Tự BE: <b>${autoBeText(v)}</b>${n ? ` · ${n} hẹn đang chờ` : ''}`,
-      'Bật/đổi: <code>/autobe 30</code> (BE 30 phút sau mỗi lệnh vào) · Tắt: <code>/autobe off</code>',
-    ].join('\n');
-  },
-  changed: (old, v) => {
-    if (v === 0) {
-      const n = cancelAllAutoBe();
-      return `✅ Đã tắt tự BE${n ? `, hủy ${n} hẹn đang chờ` : ''}`;
-    }
-    const n = pendingAutoBe();
-    return `✅ Tự BE: ${autoBeText(old)} ➜ <b>${autoBeText(v)}</b>${n ? `\n${n} hẹn đang chờ giữ giờ cũ` : ''}`;
-  },
+  show: (v) =>
+    [
+      `🔒 Tự BE: <b>${autoBeText(v)}</b>`,
+      'Đủ phút mà lệnh đang lỗ thì chờ có lời rồi mới dời SL. Chỉ dời SL của đúng lệnh đó.',
+      'Bật/đổi: <code>/autobe 30</code> · Tắt: <code>/autobe off</code>',
+    ].join('\n') + (v > 0 ? oldEaText() : ''),
+  changed: (old, v) =>
+    v === 0
+      ? `✅ Đã tắt tự BE. ${cancelAutoBe()} EA đang kết nối đã bỏ hẹn đang chờ, EA khác sẽ bỏ khi nối lại.`
+      : `✅ Tự BE: ${autoBeText(old)} ➜ <b>${autoBeText(v)}</b>\nÁp dụng cho lệnh đặt từ bây giờ, lệnh đã đặt giữ nguyên.${oldEaText()}`,
 });
 
 // Đăng ký sau các command để /today, /week, /ea không bị nuốt
@@ -147,7 +146,7 @@ bot.on('message:text', async (ctx) => {
       return void (await ctx.reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi EA.`, { ...HTML, ...replyTo }));
     }
 
-    const sent = sendToEas(cmd); // lệnh vào tới EA + /autobe bật => tự hẹn BE
+    const sent = sendToEas(cmd);
 
     const result =
       sent > 0
@@ -184,7 +183,7 @@ export function startBot() {
       { command: 'tpr', description: 'Xem/đổi RR' },
       { command: 'exp', description: 'Xem/đổi expired limit (phút)' },
       { command: 'cisd', description: 'Hẹn tự vào lệnh khi có CISD' },
-      { command: 'autobe', description: 'Tự BE sau N phút' },
+      { command: 'autobe', description: 'Tự BE N phút sau khi khớp' },
       { command: 'ea', description: 'EA MT5 đang kết nối' },
     ])
     .catch((err) => console.error('setMyCommands lỗi:', err.message));

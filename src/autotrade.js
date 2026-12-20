@@ -169,7 +169,7 @@ export function armOrders(arm, r, tpR) {
   });
 }
 
-// Gửi lệnh từng kiểu entry của hẹn tới EA ngay (sendToEas đồng bộ, tự hẹn BE nếu /autobe bật),
+// Gửi lệnh từng kiểu entry của hẹn tới EA ngay (sendToEas đồng bộ),
 // mỗi kiểu 1 tin báo chủ bot (vào hàng đợi)
 function fire(arm, r) {
   const where = `${arm.side === 'BUY' ? 'trên' : 'dưới'} <code>${r.cisdLevel}</code>`;

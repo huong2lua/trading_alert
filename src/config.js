@@ -61,7 +61,7 @@ export const DEFAULT_RISK_USD = 25; // R ghi sẵn trên nút copy
 // Cảnh báo SL ngắn khi đặt lệnh Close/Good (src/slwarn.js): SL < hệ số × biên độ nến M15 thường có ở giờ đó
 export const SL_WARN = { C: 0.7, G: 0.45 };
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp
-export const AUTO_BE_MINUTES = 0; // tự gửi BE sau N phút kể từ mỗi lệnh vào (0 = tắt), đổi bằng /autobe
+export const AUTO_BE_MINUTES = 0; // EA tự BE mỗi lệnh N phút sau khi khớp (0 = tắt), đổi bằng /autobe
 export const AUTO_BE_MAX_MIN = 1440;
 // ===== Hẹn tự vào lệnh khi có CISD (/cisd, src/autotrade.js) =====
 export const ARM_DEFAULT_HOURS = 4; // hẹn không ghi thời hạn => tự hủy sau 4 giờ

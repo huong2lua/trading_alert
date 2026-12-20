@@ -1,5 +1,5 @@
 import { round } from '../utils.js';
-import { getExpMin, validExp, normExp, EXP_MAX } from '../settings.js';
+import { getExpMin, getAutoBeMin, validExp, normExp, EXP_MAX } from '../settings.js';
 import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 
 // Cú pháp lệnh gửi vào bot (không phân biệt hoa/thường):
@@ -143,6 +143,8 @@ export function toEaLines(cmd, id) {
     const base = id ?? newOrderId();
     const risk = round(cmd.risk / cmd.entries.length, 2);
     const exp = cmd.exp ?? getExpMin(); // không ghi EXP => server điền mặc định
+    const beMin = getAutoBeMin(); // /autobe bật: EA tự BE lệnh này beMin phút sau khi khớp
+    const be = beMin > 0 ? { beMin, beOffset: BRIDGE_SYMBOLS[sym]?.beOffset ?? 0 } : {};
     return cmd.entries.map((entry, i) => ({
       id: `${base}-${i + 1}`,
       sym,
@@ -152,6 +154,7 @@ export function toEaLines(cmd, id) {
       tp: cmd.tp ?? 0, // 0 = không đặt TP (EA bỏ qua)
       risk,
       exp, // phút, 0 = GTC
+      ...be,
     }));
   }
   if (cmd.kind === 'SL' || cmd.kind === 'TP') return [{ sym, type: cmd.kind, price: cmd.price }];

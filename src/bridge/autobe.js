@@ -1,119 +1,61 @@
-import { BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 import { getAutoBeMin } from '../settings.js';
-import { toEaLines, describe } from './command.js';
-import { broadcast, log } from './tcp.js';
+import { broadcast, clientLabel, listClients } from './tcp.js';
 import { tagged } from '../log.js';
 import { notifyOwner } from '../outputs/telegram.js';
-import { esc, hhmm } from '../calendar/format.js';
-import { readJson, tryWriteJson } from '../storage.js';
+import { esc } from '../calendar/format.js';
 
 // =====================
-// Tự BE: bật bằng /autobe <N>. Mỗi lệnh BUY/SELL đã tới ít nhất 1 EA (gõ tay hoặc /cisd tự bắn) được hẹn N phút sau
-// tự gửi BE cho đúng cặp và đúng EA (@id), y như chủ bot gõ "BE". Mỗi lệnh 1 hẹn, tính từ lúc gửi.
-// EA chỉ BE position đang mở (LIMIT chưa khớp thì không có gì), bỏ qua khi giá đang ở phía lỗ và không kéo SL lùi lại,
-// nên gửi muộn (bot vừa khởi động lại) vẫn an toàn.
-// Lưu data/autobe.json để khởi động lại không mất hẹn.
-// BE gửi thẳng toEaLines → broadcast, không qua sendToEas (dispatch.js import file này => sẽ thành vòng import).
+// Tự BE: bật bằng /autobe <N>. EA (mt5/ea.mq5, bản 6.50 trở lên) tự làm: lệnh BUY/SELL mang theo beMin, beOffset
+// (toEaLines trong command.js), EA đếm N phút từ lúc lệnh KHỚP rồi dời SL của đúng lệnh đó; đang lỗ thì chờ có lời.
+// Server không hẹn giờ nên bot tắt hay EA mất kết nối thì BE vẫn chạy. File này chỉ lo phần trao đổi với EA:
+// tắt hẹn đang chờ (/autobe off), báo chủ bot khi EA đã dời SL xong, và nhắc khi EA còn bản cũ.
 // =====================
-const FILE = 'data/autobe.json';
-const MIN_MS = 60_000;
-const STARTUP_GRACE_MS = 30_000; // vừa khởi động: chờ EA kết nối lại rồi mới gửi hẹn đã tới hạn
-
-// hẹn = { id, sym, target, order, sentAt, due }: order = mô tả lệnh gốc (vd "BUY 4152.35"), target null = mọi EA
-let pending = [];
-const timers = new Map(); // id -> timeout
-let seq = 0;
+const REPORT_WINDOW_MS = 3_000; // nhiều position / nhiều EA BE gần như cùng lúc => gom 1 tin
 
 const info = tagged('[AUTOBE]'); // chỉ in khi LOG=1
 
-function save() {
-  tryWriteJson(FILE, pending, 2);
-}
+const OFF = { type: 'AUTOBE', min: 0 };
 
-function arm(job) {
-  timers.set(job.id, setTimeout(() => fire(job.id), Math.max(0, job.due - Date.now())).unref());
-}
-
-function fire(id) {
-  timers.delete(id);
-  const job = pending.find((j) => j.id === id);
-  if (!job) return; // đã hủy
-  pending = pending.filter((j) => j !== job);
-  save();
-  try {
-    const cmd = { kind: 'BE', sym: job.sym, target: job.target };
-    const lines = toEaLines(cmd);
-    const sent = broadcast(lines, job.target);
-    const what = describe(cmd);
-    const from = `lệnh ${job.order} lúc ${hhmm(job.sentAt)}`;
-    info(`${what} (${from}) -> ${sent} EA`);
-    log(JSON.stringify(lines));
-    const noEa = job.target ? `không có EA @${esc(job.target)} nào kết nối` : 'không có EA nào kết nối';
-    // tin chủ bot đi chung hàng với tin /cisd (notifyOwner) nên đúng thứ tự
-    notifyOwner(`🔒 Tự ${esc(what)} (${esc(from)}) → ${sent > 0 ? `${sent} EA` : `0 EA (${noEa})`}`, { silent: true });
-  } catch (err) {
-    console.error('[AUTOBE] Lỗi gửi BE:', err.message);
-  }
-}
-
-/** Gọi sau khi lệnh vào (cmd.kind === 'order') đã tới ít nhất 1 EA. Tắt (/autobe off) thì không làm gì. Không throw. */
-export function scheduleAutoBe(cmd) {
-  try {
-    const min = getAutoBeMin();
-    if (!min || cmd?.kind !== 'order') return;
-    const now = Date.now();
-    const job = {
-      id: `${now.toString(36)}.${seq++}`,
-      sym: cmd.sym ?? BRIDGE_DEFAULT_SYMBOL,
-      target: cmd.target ?? null,
-      order: `${cmd.side} ${cmd.entries.join('-')}`,
-      sentAt: now,
-      due: now + min * MIN_MS,
-    };
-    pending.push(job);
-    save();
-    arm(job);
-    info(`Hẹn BE ${job.sym}${job.target ? ` @${job.target}` : ''} sau ${min} phút (lệnh ${job.order})`);
-  } catch (err) {
-    console.error('[AUTOBE] Lỗi hẹn BE:', err.message);
-  }
-}
-
-/** Hủy mọi hẹn đang chờ (khi /autobe off), trả số hẹn đã hủy */
-export function cancelAllAutoBe() {
-  const n = pending.length;
-  for (const t of timers.values()) clearTimeout(t);
-  timers.clear();
-  pending = [];
-  if (n) {
-    save();
-    info(`Hủy ${n} hẹn BE`);
-  }
+/** /autobe off: bảo EA bỏ hẹn đang chờ, trả số EA làm theo. EA đang mất kết nối nhận lệnh này khi nối lại (onEaReady) */
+export function cancelAutoBe() {
+  broadcast([OFF]); // EA bản cũ không hiểu, chỉ ghi log
+  const n = listClients().filter((c) => c.autoBe).length;
+  info(`Tắt -> ${n} EA`);
   return n;
 }
 
-export const pendingAutoBe = () => pending.length;
+/** Nhãn các EA đang kết nối mà không tự BE được (bản cũ) */
+export const oldEas = () => listClients().filter((c) => !c.autoBe).map((c) => c.label);
 
-// ===== Đọc hẹn đã lưu: quá hạn lúc bot tắt thì gửi sau STARTUP_GRACE_MS =====
-const validJob = (j) =>
-  typeof j?.id === 'string' &&
-  typeof j.sym === 'string' &&
-  (j.target === null || typeof j.target === 'string') &&
-  typeof j.order === 'string' &&
-  Number.isFinite(j.sentAt) &&
-  Number.isFinite(j.due);
+const warned = new Set(); // EA bản cũ đã nhắc: EA nối lại liên tục cũng chỉ nhắc 1 lần mỗi lần bot chạy
 
-try {
-  const saved = readJson(FILE, []);
-  const list = Array.isArray(saved) ? saved : [];
-  pending = list.filter(validJob);
-  if (pending.length !== list.length) {
-    console.error(`[AUTOBE] Bỏ ${list.length - pending.length} hẹn không hợp lệ trong ${FILE}`);
-    save();
+/** EA vừa kết nối (tcp.js): đang tắt => bỏ hẹn còn sót; đang bật mà EA bản cũ => nhắc chủ bot */
+export function onEaReady(client) {
+  const min = getAutoBeMin();
+  if (client.autoBe) {
+    if (min === 0) broadcast([OFF], client.login);
+    return;
   }
-  const earliest = Date.now() + STARTUP_GRACE_MS;
-  for (const job of pending) arm({ ...job, due: Math.max(job.due, earliest) });
-  if (pending.length) info(`Đang chờ ${pending.length} hẹn BE`);
-} catch (err) {
-  console.error(`[AUTOBE] Bỏ hẹn đã lưu trong ${FILE}:`, err.message);
+  const label = clientLabel(client);
+  if (min === 0 || warned.has(label)) return;
+  warned.add(label);
+  notifyOwner(`⚠️ EA ${esc(label)} là bản cũ nên KHÔNG tự BE được. Cài lại <code>mt5/ea.mq5</code> (6.50 trở lên) trên MT5 đó.`);
+}
+
+// ===== Báo cáo BE_DONE của EA => tin cho chủ bot =====
+let reports = [];
+
+function flushReports() {
+  const list = reports;
+  reports = [];
+  notifyOwner(list.length === 1 ? `🔒 Tự BE: ${list[0]}` : ['🔒 Tự BE:', ...list.map((s) => `• ${s}`)].join('\n'), { silent: true });
+}
+
+/** Dòng JSON EA gửi lên (tcp.js), vd {"type":"BE_DONE","sym":"XAUUSDm","side":"BUY","open":4152.35,"sl":4152.45,"age":47} */
+export function onEaEvent(client, msg) {
+  if (msg.type !== 'BE_DONE') return;
+  const text = `${msg.side} ${msg.sym} ${msg.open} → SL ${msg.sl}, ${msg.age} phút sau khi khớp (EA ${clientLabel(client)})`;
+  info(text);
+  reports.push(esc(text));
+  if (reports.length === 1) setTimeout(flushReports, REPORT_WINDOW_MS).unref();
 }
