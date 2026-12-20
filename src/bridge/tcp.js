@@ -6,7 +6,8 @@ import { tagged } from '../log.js';
 export const log = tagged('[BRIDGE]');
 
 // TCP server cho EA MT5. Giao thức theo dòng (\n):
-//   EA -> server: {"type":"HELLO","token":"...","login":123,"server":"...","id":"B"} rồi PING định kỳ
+//   EA -> server: {"type":"HELLO","token":"...","login":123,"server":"...","id":"B","autobe":1} rồi PING định kỳ,
+//                 và báo cáo {"type":"BE_DONE",...} (src/bridge/autobe.js). autobe = EA tự BE được (bản 6.50 trở lên)
 //   server -> EA: AUTH_OK | AUTH_FAILED | PING | PONG | một dòng JSON cho mỗi lệnh
 const AUTH_TIMEOUT_MS = 5_000;
 const HEARTBEAT_MS = 30_000;
@@ -14,6 +15,16 @@ const IDLE_KICK_MS = 90_000;
 const MAX_BUFFER = 1024 * 1024;
 
 const clients = new Set();
+let hooks = {}; // { onReady(client), onEvent(client, msg) } truyền vào startBridge
+
+// Hook chạy trong sự kiện socket: lỗi chỉ log, không được làm sập process
+function callHook(name, ...args) {
+  try {
+    hooks[name]?.(...args);
+  } catch (err) {
+    console.error(`[BRIDGE] Lỗi ${name}:`, err.message);
+  }
+}
 
 function sendLine(socket, line) {
   if (socket.destroyed || !socket.writable) return false;
@@ -30,22 +41,29 @@ function reject(socket) {
 
 function handleLine(client, line) {
   if (line === 'PING') return sendLine(client.socket, 'PONG');
-  if (line === 'PONG' || client.authenticated) return;
+  if (line === 'PONG') return;
 
-  let hello = null;
+  let msg = null;
   try {
-    hello = JSON.parse(line);
+    msg = JSON.parse(line);
   } catch {}
 
-  if (hello?.type !== 'HELLO' || hello.token !== SOCKET_TOKEN) return reject(client.socket);
+  if (client.authenticated) {
+    if (msg?.type) callHook('onEvent', client, msg);
+    return;
+  }
+
+  if (msg?.type !== 'HELLO' || msg.token !== SOCKET_TOKEN) return reject(client.socket);
 
   client.authenticated = true;
-  client.login = String(hello.login ?? '?');
-  client.server = String(hello.server ?? '?');
-  client.id = String(hello.id ?? '').trim().toUpperCase();
+  client.login = String(msg.login ?? '?');
+  client.server = String(msg.server ?? '?');
+  client.id = String(msg.id ?? '').trim().toUpperCase();
+  client.autoBe = msg.autobe === 1;
   clearTimeout(client.authTimer);
-  log(`EA ${client.id ? `[${client.id}] ` : ''}${client.login}@${client.server} đã kết nối`);
+  log(`EA ${clientLabel(client)} đã kết nối`);
   sendLine(client.socket, 'AUTH_OK');
+  callHook('onReady', client);
 }
 
 function onConnection(socket) {
@@ -53,7 +71,7 @@ function onConnection(socket) {
   socket.setKeepAlive(true, 15_000);
   socket.setNoDelay(true);
 
-  const client = { socket, authenticated: false, buffer: '', login: null, server: null, id: '', lastSeenAt: Date.now() };
+  const client = { socket, authenticated: false, buffer: '', login: null, server: null, id: '', autoBe: false, lastSeenAt: Date.now() };
   client.authTimer = setTimeout(() => !client.authenticated && reject(socket), AUTH_TIMEOUT_MS);
   clients.add(client);
 
@@ -74,11 +92,13 @@ function onConnection(socket) {
   socket.on('close', () => {
     clearTimeout(client.authTimer);
     clients.delete(client);
-    if (client.authenticated) log(`EA ${client.login}@${client.server} ngắt kết nối`);
+    if (client.authenticated) log(`EA ${clientLabel(client)} ngắt kết nối`);
   });
 }
 
-export function startBridge() {
+// onReady(client): EA vừa xác thực xong. onEvent(client, msg): dòng JSON EA đã xác thực gửi lên
+export function startBridge({ onReady, onEvent } = {}) {
+  hooks = { onReady, onEvent };
   if (!SOCKET_TOKEN) {
     console.warn('[BRIDGE] Thiếu SOCKET_TOKEN trong .env, không bật bridge MT5');
     return;
@@ -120,6 +140,10 @@ export function countClients(target = null) {
   return n;
 }
 
+// "[B] 12345678@Broker-Server"
+export const clientLabel = (c) => `${c.id ? `[${c.id}] ` : ''}${c.login}@${c.server}`;
+
+// EA đang kết nối: [{ label, autoBe }], autoBe false = bản EA cũ, không tự BE được
 export function listClients() {
-  return [...clients].filter((c) => c.authenticated).map((c) => `${c.id ? `[${c.id}] ` : ''}${c.login}@${c.server}`);
+  return [...clients].filter((c) => c.authenticated).map((c) => ({ label: clientLabel(c), autoBe: c.autoBe }));
 }

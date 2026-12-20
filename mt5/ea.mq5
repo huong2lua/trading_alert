@@ -1,14 +1,18 @@
 #property strict
-#property version "6.40"
+#property version "6.50"
 
 // Nhận lệnh từ bot Telegram (repo fx, src/bridge/tcp.js) qua TCP.
 // Mỗi dòng là một JSON phẳng:
-//   {"id":"m3k9x-1","sym":"XAUUSD","type":"BUY","entry":4147.47,"sl":4140.15,"tp":4161.11,"risk":12.5,"exp":240}
+//   {"id":"m3k9x-1","sym":"XAUUSD","type":"BUY","entry":4147.47,"sl":4140.15,"tp":4161.11,"risk":12.5,"exp":240,"beMin":30,"beOffset":0.1}
 //   exp = thời hạn LIMIT (phút) do server gửi, 0 hoặc thiếu = GTC. Mặc định đổi bằng /exp trên Telegram.
+//   beMin = tự BE lệnh này sau ngần ấy phút kể từ lúc KHỚP, 0 hoặc thiếu = không (bật/tắt bằng /autobe). beOffset = khoảng BE theo giá.
 //   {"sym":"BTCUSD","type":"SL","price":94500}  {"type":"TP","price":4164.75}  {"sym":"EURUSD","type":"BE","offset":0.0001}
 //   {"type":"CANCEL"}  {"type":"CLOSE","side":"ALL"|"BUY"|"SELL"}
+//   {"type":"AUTOBE","min":0}   /autobe off: bỏ mọi hẹn tự BE đang chờ
 //   sym = tên chuẩn (XAUUSD, BTCUSD, EURUSD...), EA tự dò tên thật của broker (BTCUSDm, EURUSD.c...).
 //   Thiếu sym = vàng. offset = khoảng BE theo giá, thiếu = BE_OFFSET_PRICE.
+// EA gửi lên: HELLO ("autobe":1 = bản này tự BE được), PING/PONG, và mỗi lần tự BE xong (age = số phút từ lúc khớp):
+//   {"type":"BE_DONE","sym":"XAUUSDm","side":"BUY","open":4152.35,"sl":4152.45,"age":47}
 
 #include <Trade/Trade.mqh>
 
@@ -63,7 +67,8 @@ input bool   FORCE_GOLD_CHART = false;
 #define ASYNC_IDLE_MS     500      // sau đó không có thêm kết quả nào trong khoảng này thì thôi chờ
 #define TICK_WAIT_MS      3000     // chờ giá của cặp vừa thêm vào Market Watch
 #define TICK_MAX_AGE_SEC  300      // giá cũ hơn mức này không được dùng để tính lot MARKET
-#define EXPIRY_KEEP_SEC   604800   // hạn đã qua 7 ngày mà vẫn không thấy lệnh thì xóa bản ghi
+#define EXPIRY_KEEP_SEC   604800   // hạn đã qua 7 ngày mà vẫn không thấy lệnh thì xóa bản ghi (hạn LIMIT, hẹn tự BE)
+#define SYNC_WAIT_MS      60000    // vừa nối lại broker: danh sách position có thể chưa tải xong, chờ rồi mới kết luận
 
 //================ SYMBOL CANDIDATES =================//
 
@@ -92,6 +97,8 @@ ulong    g_ping_waiting_ms      = 0;       // lúc gửi PING đầu tiên chưa
 bool     g_server_pongs         = false;   // server có trả PONG (đã thấy ít nhất một lần)
 bool     g_link_ok              = false;   // đã AUTH_OK trên kết nối hiện tại
 bool     g_connect_fail_logged  = false;   // mỗi đợt mất kết nối chỉ báo lỗi một lần
+
+ulong    g_broker_ms            = 0;       // từ lúc nào terminal nối được broker (GetTickCount64), 0 = đang mất kết nối
 
 bool     g_chart_recovering     = false;
 bool     g_pending_chart        = false;
@@ -485,7 +492,7 @@ bool ConnectSignalSocket()
    }
 
    string hello = StringFormat(
-      "{\"type\":\"HELLO\",\"token\":\"%s\",\"login\":%I64d,\"server\":\"%s\",\"id\":\"%s\"}",
+      "{\"type\":\"HELLO\",\"token\":\"%s\",\"login\":%I64d,\"server\":\"%s\",\"id\":\"%s\",\"autobe\":1}",
       SOCKET_TOKEN,
       (long)AccountInfoInteger(ACCOUNT_LOGIN),
       AccountInfoString(ACCOUNT_SERVER),
@@ -923,6 +930,21 @@ bool BeOffsetForSymbol(const string posSymbol, const string json, double &offset
    return true;
 }
 
+// Mức BE (entry ± offset) của position đang chọn, dùng chung cho BE gõ tay và tự BE.
+// false = SL đã ở mức đó hoặc tốt hơn: không dời, BE không được kéo SL lùi lại.
+bool BeTarget(const double offset, double &target)
+{
+   string symbol    = PositionGetString(POSITION_SYMBOL);
+   bool   isBuy     = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+   double currentSL = PositionGetDouble(POSITION_SL);
+   double halfPoint = SymbolInfoDouble(symbol, SYMBOL_POINT) * 0.5;
+
+   target = NormalizePrice(symbol, isBuy ? openPrice + offset : openPrice - offset);
+
+   return currentSL <= 0.0 || (isBuy ? currentSL < target - halfPoint : currentSL > target + halfPoint);
+}
+
 // type: "SL" | "TP" | "BE". Áp cho mọi position đang mở trên symbol;
 // position nào mà mức này nằm sai phía thì bỏ qua.
 // symbol rỗng = mọi cặp (lệnh ALL). allJson: JSON gốc của "ALL BE" để lấy offset từng cặp.
@@ -979,31 +1001,18 @@ int ApplyLevel(const string type, const double requestedPrice, const string symb
       if(currentPrice <= 0.0)
          continue;
 
-      double target = requestedPrice;
+      double target = NormalizeDouble(requestedPrice, digits);
 
       if(isBE)
       {
-         double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
-
-         target = (side == POSITION_TYPE_BUY)
-                  ? openPrice + offset
-                  : openPrice - offset;
-      }
-
-      target = NormalizeDouble(target, digits);
-
-      double existing = touchesSL ? currentSL : currentTP;
-
-      if(existing > 0.0 && MathAbs(existing - target) < halfPoint)
-         continue;
-
-      // BE không được kéo SL về vị trí xấu hơn hiện tại.
-      if(isBE)
-      {
-         if(side == POSITION_TYPE_BUY && currentSL > target)
+         if(!BeTarget(offset, target))
             continue;
+      }
+      else
+      {
+         double existing = isSL ? currentSL : currentTP;
 
-         if(side == POSITION_TYPE_SELL && currentSL > 0.0 && currentSL < target)
+         if(existing > 0.0 && MathAbs(existing - target) < halfPoint)
             continue;
       }
 
@@ -1185,6 +1194,176 @@ void CheckManagedExpiry()
    }
 }
 
+//================ TỰ BE SAU KHI KHỚP =================//
+// /autobe bật thì lệnh BUY/SELL mang theo beMin, beOffset. Đặt lệnh xong EA ghi 1 GlobalVariable (còn qua restart):
+//   tên = fxbe_<login>_<ticket>_<beMin>_<beOffset>, giá trị = chưa xét lại trước lúc này.
+// Đủ beMin phút kể từ lúc khớp thì dời SL về BE, chỉ đúng position của lệnh đó. Đang lỗ thì chờ tới khi có lời.
+// Dời xong là xóa hẹn, không đụng lệnh đó nữa. EA tự làm hết nên mất kết nối server vẫn chạy.
+
+string AutoBePrefix()
+{
+   return StringFormat("fxbe_%I64d_", AccountInfoInteger(ACCOUNT_LOGIN));
+}
+
+void AddAutoBe(const ulong ticket, const int minutes, const double offset)
+{
+   if(minutes <= 0)
+      return;
+
+   string name = AutoBePrefix() + StringFormat("%I64u_%d_%s", ticket, minutes, DoubleToString(offset, 8));
+
+   ResetLastError();
+
+   if(ticket == 0 || GlobalVariableSet(name, (double)TimeCurrent()) == 0)
+   {
+      Info(StringFormat("AUTO BE | ticket=%I64u | không ghi được hẹn, lệnh này sẽ KHÔNG tự BE | error=%d", ticket, GetLastError()));
+      return;
+   }
+
+   GlobalVariablesFlush();   // ghi xuống đĩa ngay, VPS có sập cũng không mất hẹn
+}
+
+// /autobe off: bỏ mọi hẹn đang chờ của tài khoản này.
+void CancelAutoBe()
+{
+   int removed = GlobalVariablesDeleteAll(AutoBePrefix());
+
+   if(removed > 0)
+      Info(StringFormat("AUTO BE | tắt, bỏ %d hẹn đang chờ", removed));
+}
+
+// Chọn position theo identifier: = ticket của lệnh đã mở nó, không đổi kể cả khi broker mở lại position để tính swap.
+// Netting: lệnh vào sau cộng vào position có sẵn, ORDER_POSITION_ID của lệnh là identifier của position đó.
+bool SelectPositionById(const long id)
+{
+   if(id <= 0)
+      return false;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+      if(PositionGetTicket(i) > 0 && PositionGetInteger(POSITION_IDENTIFIER) == id)
+         return true;
+
+   return false;
+}
+
+// Dời SL của position đang chọn về target. Trả false nếu chưa dời được.
+bool MoveToBe(const double target, const datetime filledAt, const int ageMin)
+{
+   ulong  ticket    = (ulong)PositionGetInteger(POSITION_TICKET);
+   string symbol    = PositionGetString(POSITION_SYMBOL);
+   string side      = ((ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? "BUY" : "SELL";
+   double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+   double oldSL     = PositionGetDouble(POSITION_SL);
+   int    digits    = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+
+   TradeJob jobs[];
+   AddJob(jobs, ticket, target, PositionGetDouble(POSITION_TP));
+
+   if(RunJobs(JOB_MODIFY, "AUTO BE", jobs) == 0)
+      return false;
+
+   // RunJobs cũng tính là xong khi position vừa đóng đúng lúc gửi: khi đó SL không dời, không báo gì.
+   if(!PositionSelectByTicket(ticket))
+      return true;
+
+   Info(StringFormat("AUTO BE OK | ticket=%I64u | %s %s | entry=%.*f | sl %.*f -> %.*f | khớp lúc %s, %d phút trước",
+                     ticket, side, symbol, digits, openPrice, digits, oldSL, digits, target,
+                     TimeToString(filledAt, TIME_DATE | TIME_SECONDS), ageMin));
+
+   // Báo cho chủ bot. Đang mất kết nối thì bỏ tin, SL vẫn đã dời.
+   if(g_link_ok)
+      SendSocketLine(StringFormat("{\"type\":\"BE_DONE\",\"sym\":\"%s\",\"side\":\"%s\",\"open\":%.*f,\"sl\":%.*f,\"age\":%d}",
+                                  symbol, side, digits, openPrice, digits, target, ageMin));
+
+   return true;
+}
+
+void CheckAutoBe()
+{
+   // Chưa nối được broker: không dời được SL, mà danh sách position cũng có thể đang trống.
+   if(!(bool)TerminalInfoInteger(TERMINAL_CONNECTED))
+   {
+      g_broker_ms = 0;
+      return;
+   }
+
+   if(g_broker_ms == 0)
+      g_broker_ms = GetTickCount64();
+
+   string   prefix = AutoBePrefix();
+   datetime now    = TimeCurrent();   // giờ của tick cuối: thị trường đóng cửa thì đứng yên, khỏi gửi vô ích
+
+   for(int i = GlobalVariablesTotal() - 1; i >= 0; i--)
+   {
+      string name = GlobalVariableName(i);
+      string part[];
+
+      if(StringFind(name, prefix) != 0 || StringSplit(name, '_', part) != 5)
+         continue;
+
+      ulong    ticket    = (ulong)StringToInteger(part[2]);
+      int      waitMin   = (int)StringToInteger(part[3]);
+      double   offset    = StringToDouble(part[4]);
+      datetime notBefore = (datetime)GlobalVariableGet(name);
+
+      // Chưa tới lúc thử lại sau lần dời hỏng, hoặc LIMIT còn chờ khớp.
+      if(now < notBefore || OrderSelect(ticket))
+         continue;
+
+      if(!HistoryOrderSelect(ticket))
+      {
+         // Lịch sử chưa tải xong thì chờ. Quá lâu vẫn không có lệnh này thì bỏ.
+         if(now > notBefore + EXPIRY_KEEP_SEC)
+            GlobalVariableDel(name);
+
+         continue;
+      }
+
+      datetime filledAt = (datetime)HistoryOrderGetInteger(ticket, ORDER_TIME_DONE);
+      long     ageSec   = (long)(now - filledAt);
+
+      if(ageSec < (long)waitMin * 60)
+         continue;
+
+      if(!SelectPositionById(HistoryOrderGetInteger(ticket, ORDER_POSITION_ID)))
+      {
+         // Lệnh đã hủy / hết hạn, hoặc position đã đóng.
+         if(GetTickCount64() - g_broker_ms >= SYNC_WAIT_MS)
+            GlobalVariableDel(name);
+
+         continue;
+      }
+
+      double target = 0.0;
+
+      if(!BeTarget(offset, target))
+      {
+         GlobalVariableDel(name);   // SL đã ở BE hoặc tốt hơn
+         continue;
+      }
+
+      double currentPrice = PositionGetDouble(POSITION_PRICE_CURRENT);
+
+      // Đang lỗ, hoặc giá còn sát mức BE quá: chờ, giây sau xem lại.
+      if(currentPrice <= 0.0 ||
+         !IsLevelValid(PositionGetString(POSITION_SYMBOL), (ENUM_POSITION_TYPE)PositionGetInteger(POSITION_TYPE),
+                       true, target, currentPrice, false))
+         continue;
+
+      if(MoveToBe(target, filledAt, (int)(ageSec / 60)))
+      {
+         GlobalVariableDel(name);
+         continue;
+      }
+
+      // Giá vừa lùi lại hoặc lỗi nhất thời thì thử lại sớm; lỗi khác (thị trường đóng cửa, tắt Algo Trading...) thì thưa hơn.
+      uint retcode = trade.ResultRetcode();
+      bool soon    = (IsTemporaryError(retcode) || retcode == TRADE_RETCODE_INVALID_STOPS);
+
+      GlobalVariableSet(name, (double)(now + (soon ? 5 : 60)));
+   }
+}
+
 //================ PLACE ORDER =================//
 
 bool PlaceLimit(const bool isBuy,
@@ -1280,6 +1459,7 @@ void PlaceSignalOrder(const bool isBuy, const string json, const string symbol)
    double tp    = GetDouble(json, "tp");
    double risk  = GetDouble(json, "risk");
    int    expMin = (int)MathMax(0.0, GetDouble(json, "exp"));
+   int    beMin  = (int)MathMax(0.0, GetDouble(json, "beMin"));   // 0 = không tự BE
 
    if(entry <= 0.0 || sl <= 0.0 || risk <= 0.0)
    {
@@ -1406,12 +1586,15 @@ void PlaceSignalOrder(const bool isBuy, const string json, const string symbol)
             lossPerLot = LossPerLot(symbol, isBuy, price, sl);
          }
 
-         Info(StringFormat("TRADE OK | id=%s | %s %s | ticket=%I64u | %s | lot=%.3f%s | entry=%.*f | sl=%.*f | tp=%.*f | risk=%.2f/%.2f %s | exp=%s",
+         Info(StringFormat("TRADE OK | id=%s | %s %s | ticket=%I64u | %s | lot=%.3f%s | entry=%.*f | sl=%.*f | tp=%.*f | risk=%.2f/%.2f %s | exp=%s | be=%s",
                            id, side, useMarket ? "MARKET" : "LIMIT", trade.ResultOrder(), symbol,
                            lot, capped ? " (bị chặn bởi MARKET_LOT_CAP)" : "",
                            digits, price, digits, sl, digits, tp,
                            lot * lossPerLot, riskAccount, currency,
-                           useMarket ? "-" : (expMin > 0 ? IntegerToString(expMin) + "m" + (managedExpiry ? " (EA tự hủy)" : "") : "GTC")));
+                           useMarket ? "-" : (expMin > 0 ? IntegerToString(expMin) + "m" + (managedExpiry ? " (EA tự hủy)" : "") : "GTC"),
+                           beMin > 0 ? IntegerToString(beMin) + "m" : "-"));
+
+         AddAutoBe(trade.ResultOrder(), beMin, GetDouble(json, "beOffset"));
          return;
       }
 
@@ -1438,6 +1621,15 @@ void ProcessSignalJson(string json)
 
    string type = Upper(GetString(json, "type"));
    string base = GetString(json, "sym");
+
+   if(type == "AUTOBE")
+   {
+      // Chỉ có "tắt" là phải làm ngay. Số phút BE đi kèm từng lệnh BUY/SELL (beMin).
+      if(GetDouble(json, "min") <= 0.0)
+         CancelAutoBe();
+
+      return;
+   }
 
    if(type != "BUY" && type != "SELL" && type != "SL" && type != "TP" &&
       type != "BE" && type != "CANCEL" && type != "CLOSE")
@@ -1588,6 +1780,7 @@ void OnTimer()
       ArrayResize(g_sym_base, 0);
       ArrayResize(g_sym_real, 0);
       g_next_connect_ms      = 0;
+      g_broker_ms            = 0;
       g_pending_chart        = FORCE_GOLD_CHART;
 
       CloseSignalSocket("account changed");
@@ -1631,6 +1824,7 @@ void OnTimer()
 
       // Trước ReadSignalSocket: server tắt thì mỗi lần thử nối lại có thể mất tới 2 giây.
       CheckManagedExpiry();
+      CheckAutoBe();
    }
 
    ReadSignalSocket();

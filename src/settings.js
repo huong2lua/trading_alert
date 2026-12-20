@@ -47,7 +47,7 @@ export function setExpMin(v) {
   return settings.expMin;
 }
 
-// Tự gửi BE sau N phút kể từ mỗi lệnh vào (0 = tắt), xem src/bridge/autobe.js
+// EA tự BE mỗi lệnh N phút sau khi khớp (0 = tắt), xem src/bridge/autobe.js
 export const getAutoBeMin = () => settings.autoBeMin;
 
 export function setAutoBeMin(v) {
