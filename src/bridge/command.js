@@ -1,6 +1,6 @@
 import { round } from '../utils.js';
 import { getExpMin, getAutoBeMin, validExp, normExp, EXP_MAX } from '../settings.js';
-import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
+import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL, AUTO_BE_MAX_MIN } from '../config.js';
 
 // Cú pháp lệnh gửi vào bot (không phân biệt hoa/thường):
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25
@@ -9,11 +9,13 @@ import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60     (LIMIT hết hạn sau 60 phút, EXP0 = GTC;
 //                                                    không ghi => lấy mặc định /exp)
 //   SL 4146.15 | TP 4164.75 | BE | CANCEL | CLOSE [BUY|SELL]
+//   BE 30   (hẹn: 30 phút sau bot mới gửi BE; gõ lại BE N cùng cặp + @id thì ghi đè hẹn cũ)
+//   BE OFF | BE 0   (chỉ hủy hẹn BE; BE không số = BE ngay và bỏ hẹn đang chờ)
 // Tiền tố cặp (tuỳ chọn, xem BRIDGE_SYMBOLS trong config): không ghi = vàng.
 //   BTC BUY 95000 SL 94200 TP 97000 R25 | EURUSD SELL 1.0852 SL 1.087 R20 | BTC SL 94500 | EU CLOSE BUY
 //   XAG BUY 31.255 SL 31.05 R25 | SILVER BE                (bạc: XAG, SILVER hoặc XAGUSD)
 // Tiền tố ALL = mọi cặp trên tài khoản, chỉ dùng với CLOSE [BUY|SELL], CANCEL, BE:
-//   ALL CLOSE | ALL CLOSE SELL | ALL CANCEL | ALL BE   (BE dùng beOffset riêng từng cặp)
+//   ALL CLOSE | ALL CLOSE SELL | ALL CANCEL | ALL BE [30|OFF]   (BE dùng beOffset riêng từng cặp)
 // Hậu tố @<id> (tuỳ chọn) = chỉ gửi tới EA có EA_ID hoặc số tài khoản trùng; không ghi = mọi EA:
 //   BUY 4152.35 SL 4146.15 R25 @B | BTC SL 94500 @B | ALL CLOSE @B
 const NUM = '(\\d+(?:\\.\\d+)?)';
@@ -35,7 +37,7 @@ const pick = (text, re) => {
 };
 
 const ALL_SYMBOL = 'ALL';
-const ALL_KINDS = ['CLOSE', 'CANCEL', 'BE'];
+const ALL_KINDS = ['CLOSE', 'CANCEL', 'BE', 'BE_OFF'];
 
 // Tên đầy đủ hoặc alias -> key trong BRIDGE_SYMBOLS (tên thật ưu tiên hơn alias trùng)
 const SYMBOL_BY_NAME = new Map(Object.keys(BRIDGE_SYMBOLS).map((k) => [k, k]));
@@ -87,6 +89,14 @@ function parseTargetless(text) {
 
 function parseBody(text) {
   if (text === 'BE') return { kind: 'BE' };
+  const be = text.match(/^BE (\S+)$/);
+  if (be) {
+    if (be[1] === 'OFF' || be[1] === '0') return { kind: 'BE_OFF' };
+    const min = /^\d+$/.test(be[1]) ? Number(be[1]) : NaN;
+    if (!(min >= 1 && min <= AUTO_BE_MAX_MIN))
+      return { error: `BE hẹn giờ phải là số phút nguyên từ 1 đến ${AUTO_BE_MAX_MIN} (vd: BE 30, hủy: BE OFF)` };
+    return { kind: 'BE', delayMin: min };
+  }
   if (text === 'CANCEL') return { kind: 'CANCEL' };
 
   const close = text.match(/^CLOSE(?: (BUY|SELL))?$/);
@@ -189,6 +199,8 @@ function describeBody(cmd) {
   }
   if (cmd.kind === 'SL' || cmd.kind === 'TP') return `${cmd.kind} all ${cmd.price}`;
   if (cmd.kind === 'CLOSE') return cmd.side ? `CLOSE ${cmd.side}` : cmd.sym === ALL_SYMBOL ? 'CLOSE' : 'CLOSE all';
+  if (cmd.kind === 'BE' && cmd.delayMin) return `BE sau ${cmd.delayMin}p`;
+  if (cmd.kind === 'BE_OFF') return 'Hủy hẹn BE';
   return cmd.kind;
 }
 

@@ -11,6 +11,7 @@ import { cancelAutoBe, oldEas } from './bridge/autobe.js';
 import { rangeNow } from './range/scheduler.js';
 import { cisdCommand } from './autotrade.js';
 import { slWarning } from './slwarn.js';
+import { scheduleBe, cancelBe } from './bridge/bedelay.js';
 
 const HTML = { parse_mode: 'HTML' };
 
@@ -46,6 +47,7 @@ const HELP = [
   '<code>SELL 4155.45-4156.5 SL 4161.65 TP 4143.05 R25</code> (2 entry, chia đôi R)',
   '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60</code> (LIMIT hết hạn sau 60 phút, EXP0 = GTC; không ghi = mặc định /exp)',
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
+  '<code>BE 30</code> (30 phút sau mới BE, gõ lại thì ghi đè hẹn cũ) · <code>BE OFF</code> (hủy hẹn)',
   '<code>CLOSE</code> · <code>CLOSE BUY</code> · <code>CLOSE SELL</code> (đóng lệnh đang mở)',
   `Cặp khác vàng: thêm tiền tố, vd <code>BTC BUY 95000 SL 94200 R25</code> · <code>EU SL 1.0830</code> · <code>BTC CLOSE</code> · <code>XAG CLOSE</code> (${Object.keys(BRIDGE_SYMBOLS).join(', ')})`,
   'Gửi riêng 1 MT5: thêm <code>@id</code> cuối lệnh, vd <code>BUY 4146 SL 4140 R25 @B</code> (id = EA_ID hoặc số tài khoản, không ghi = mọi EA)',
@@ -146,6 +148,19 @@ bot.on('message:text', async (ctx) => {
       return void (await ctx.reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi EA.`, { ...HTML, ...replyTo }));
     }
 
+    const who = esc(describe({ ...cmd, kind: 'BE', delayMin: undefined }));
+    // Hẹn BE: chưa gửi EA, tới giờ bedelay.js tự gửi và báo
+    if (cmd.kind === 'BE' && cmd.delayMin) {
+      const { dueAt, replaced } = scheduleBe(cmd);
+      const over = replaced ? `\n(ghi đè hẹn lúc ${hhmm(replaced)})` : '';
+      return void (await ctx.reply(`⏳ Hẹn ${who} sau ${cmd.delayMin}p (lúc ${hhmm(dueAt)})${over}`, { ...HTML, ...replyTo }));
+    }
+    if (cmd.kind === 'BE_OFF') {
+      const old = cancelBe(cmd);
+      return void (await ctx.reply(old ? `✅ Đã hủy hẹn ${who} lúc ${hhmm(old)}` : `Không có hẹn ${who} nào đang chờ.`, { ...HTML, ...replyTo }));
+    }
+    const dropped = cmd.kind === 'BE' ? cancelBe(cmd) : null; // BE ngay => bỏ hẹn cùng cặp + @id
+
     const sent = sendToEas(cmd);
 
     const result =
@@ -155,9 +170,10 @@ bot.on('message:text', async (ctx) => {
           ? `Không có EA nào có id <b>@${esc(cmd.target)}</b> đang kết nối.`
           : 'Không có EA nào đang kết nối.';
     const warn = slWarning(cmd); // lệnh Close/Good có SL ngắn: chỉ nhắc, lệnh đã gửi
+    const extra = [warn, dropped ? `(đã bỏ hẹn BE lúc ${hhmm(dropped)})` : null].filter(Boolean);
 
     await ctx.reply(
-      warn ? `${result}\n${warn}` : result,
+      [result, ...extra].join('\n'),
       {
         ...HTML,
         ...replyTo,
