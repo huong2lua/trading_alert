@@ -1,7 +1,6 @@
 import { getTpR } from '../settings.js';
 import { VN_TZ, pad2, zonedParts } from '../time.js';
 import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from '../orders.js';
-import { LEVEL_KEYS } from '../indicators/atr.js';
 import { touchedLevels } from '../indicators/levels.js';
 
 // Dựng chữ và bàn phím của tin M15 cho nến vừa đóng r (kết quả analyzeClosedCandle). Chỉ dựng, gửi ở outputs/telegram.js
@@ -68,13 +67,12 @@ function timeTags() {
 }
 
 // ===== Bàn phím: hàng nhãn và 6 nút copy (lệnh dựng ở src/orders.js) =====
-// 6 mức close ∓ m·ATR (indicators/atr.js) cho 1 chiều, đúng dạng dòng thông số cuối tin cũ: "buy: … - … - …"
-const levelLine = (r, name, prefix) => `${name}: ${LEVEL_KEYS.map((k) => r[prefix + k]).join(' - ')}`;
-// Nút nhãn cột: bấm copy thông tin nến vừa đóng
+// Nút nhãn cột: Close copy giá đóng. Good / Deep copy "SL <giá>" với SL của lệnh Deep BUY / Deep SELL,
+// dán vào bot = dời SL mọi lệnh vàng đang mở (EA bỏ qua lệnh mà mức này nằm sai phía so với giá hiện tại)
 const LABEL_COPY = {
-  C: (r) => String(r.close), // giá đóng
-  G: (r) => `${levelLine(r, 'buy', 'lower')}\n${levelLine(r, 'sell', 'upper')}`, // 6 mức ATR 2 chiều, 2 dòng (~140 ký tự, Telegram cho tối đa 256)
-  D: (r) => `High: ${r.high}, Low: ${r.low}`,
+  C: (r) => String(r.close),
+  G: (r, plans) => `SL ${plans.BUY.D.sl}`,
+  D: (r, plans) => `SL ${plans.SELL.D.sl}`,
 };
 
 // Dòng cuối: độ lớn nến vừa đóng (High − Low) theo ATR, ATR (làm tròn 1 chữ số chỉ để hiển thị) và tag giờ gửi
@@ -97,14 +95,14 @@ export function formatMessage0(r, { mode = 'color' } = {}) {
 }
 
 // Bàn phím dưới tin, cùng lưới nên nhãn luôn thẳng cột:
-// - hàng nhãn Close / Good / Deep: bấm copy giá đóng / 6 mức ATR 2 chiều / High, Low của nến vừa đóng (LABEL_COPY);
+// - hàng nhãn Close / Good / Deep: bấm copy giá đóng / SL của lệnh Deep BUY / SL của lệnh Deep SELL (LABEL_COPY);
 // - 2 hàng nút copy lệnh, chữ trên nút là chấm 🟢 (BUY) hoặc 🔴 (SELL) rồi entry đầu làm tròn tới số nguyên.
 // Chuỗi copy lệnh giữ giá đầy đủ, đúng cú pháp lệnh bot (src/orders.js, TP_R đổi bằng /tpr).
 export function buildKeyboard(r) {
   const plans = orderPlans(r, getTpR());
   return {
     inline_keyboard: [
-      OPTIONS.map((o) => ({ text: OPTION_NAME[o], copy_text: { text: LABEL_COPY[o](r) } })),
+      OPTIONS.map((o) => ({ text: OPTION_NAME[o], copy_text: { text: LABEL_COPY[o](r, plans) } })),
       ...SIDES.map((side) =>
         OPTIONS.map((o) => ({
           text: `${SIDE_ICON[side]} ${Math.round(plans[side][o].entries[0])}`, // chữ trên nút: số nguyên; copy giữ giá đầy đủ

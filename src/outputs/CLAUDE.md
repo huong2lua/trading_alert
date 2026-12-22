@@ -22,7 +22,7 @@ Chạm PDH/NYH <code>4133.99</code>: đóng trên
 
 ## Buttons (`buildKeyboard`)
 
-- Three columns: Close, Good, Deep. The label row is made of buttons because text in the message cannot line up with buttons. The labels copy candle data, the other two rows copy orders in the bot's own syntax.
-- Good's label copies 12 levels in at most about 140 characters. Telegram's limit for `copy_text` is 256.
+- Three columns: Close, Good, Deep. The label row is made of buttons because text in the message cannot line up with buttons. The other two rows copy orders in the bot's own syntax.
+- What a label copies does not belong to its column: Close copies the close, Good copies `SL <price>` with the SL of the Deep BUY order, Deep the same for Deep SELL. Pasted into the bot, that moves the SL of every open gold position that accepts it at the current price (BUY: below price, SELL: above), so each label touches only its own side until price has run past the level, e.g. with an old message. The lot stays the same, so moving a Close or Good order to Deep's SL raises its loss above R.
 - Button text is the first entry rounded to an integer; the copied order keeps exact prices. On M15 the columns are about 0.4 ATR apart, so the three numbers of a row almost always differ (never repeated over 10,156 candles, July–December 2026). On M1 two neighbours can show the same number.
 - The buttons have no `style`, so no colour.
