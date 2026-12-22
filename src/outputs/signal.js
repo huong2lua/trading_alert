@@ -1,8 +1,6 @@
-import { FORECAST_HOURS } from '../config.js';
 import { getTpR } from '../settings.js';
 import { VN_TZ, pad2, zonedParts } from '../time.js';
 import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from '../orders.js';
-import { priceRun } from '../forecast.js';
 import { touchedLevels } from '../indicators/levels.js';
 
 // Dựng chữ và bàn phím của tin M15 cho nến vừa đóng r (kết quả analyzeClosedCandle). Chỉ dựng, gửi ở outputs/telegram.js
@@ -40,7 +38,7 @@ function statusText(r, mode) {
     : `${signal} | ${state} – nến thứ ${r.colorStreak}`;
 }
 
-// Các dòng giữa tin (CISD, RSI, chạm mức, dự đoán) không có emoji, chỉ dòng đầu và dòng 🕯️ cuối có
+// Các dòng giữa tin (CISD, RSI, chạm mức) không có emoji, chỉ dòng đầu và dòng 🕯️ cuối có
 
 // Dòng CISD, chỉ có khi nến vừa đóng tạo CISD (xem indicators/cisd.js)
 function cisdLine(r) {
@@ -61,19 +59,6 @@ function rsiLine(r) {
 const CLOSE_SIDE = { above: 'đóng trên', below: 'đóng dưới', at: 'đóng đúng mức' };
 const levelLines = (r) =>
   touchedLevels(r).map((t) => `Chạm ${t.names.join('/')} <code>${t.level}</code>: ${CLOSE_SIDE[t.side]}`);
-
-// Chiều kèo của tin có ⭐️: theo CISD, không có thì theo RSI quạt mở, không có nữa thì theo MACD
-const signalSide = (r) => r.cisd ?? r.rsiFan ?? r.macdSignal;
-
-// Dự đoán giá đi thêm từ mỗi entry theo chiều kèo (xem forecast.js), chỉ gọi cho tin có ⭐️. "Close 8–18":
-// một nửa số kèo đi được ít nhất 8 giá trước khi chạm SL, 1 trong 4 kèo đi được 18 giá. Thiếu dữ liệu => không có dòng
-function forecastLines(r) {
-  const side = signalSide(r);
-  const run = priceRun(r, side);
-  if (!run) return [];
-  const columns = OPTIONS.map((o) => `${OPTION_NAME[o]} ${run[o].map(Math.round).join('–')}`);
-  return [`Dự đoán ${side} ${FORECAST_HOURS}h, giá đi thêm:`, columns.join(' · ')];
-}
 
 // Tag giờ gửi tin (giờ VN), vd #T0715 #D09122026
 function timeTags() {
@@ -102,7 +87,6 @@ export function formatMessage0(r, { mode = 'color' } = {}) {
     cisdLine(r),
     rsiLine(r),
     ...levelLines(r),
-    ...(n > 0 ? forecastLines(r) : []),
     '',
     candleLine(r),
   ]

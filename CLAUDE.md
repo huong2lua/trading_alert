@@ -8,7 +8,7 @@ This file holds only what applies everywhere. Details are in a CLAUDE.md inside 
 
 ## Features
 
-1. **XAUUSD M15 signal feed** (`src/session.js` → `src/analyze.js` → `src/outputs/signal.js`): each closed OANDA:XAUUSD candle gets ATR, a 4-colour MACD, a CISD check, an RSI fan and the previous day's levels, and is posted with copy buttons. A message with a signal (⭐) also forecasts how much further price goes from each entry (`src/forecast.js`).
+1. **XAUUSD M15 signal feed** (`src/session.js` → `src/analyze.js` → `src/outputs/signal.js`): each closed OANDA:XAUUSD candle gets ATR, a 4-colour MACD, a CISD check, an RSI fan and the previous day's levels, and is posted with copy buttons.
 2. **USD high-impact calendar** (`src/calendar/`): a digest at 07:00 Mon–Fri, an alert 30 min before each event, the result after it; `/today`, `/week`.
 3. **Telegram → MT5 bridge** (`src/bot.js`, `src/bridge/`, `mt5/ea.mq5`): the owner pastes a trade command into a private chat and the bot pushes it over TCP to the connected EAs.
 4. **`/liq`** (`src/liquidity.js`): high/low of yesterday, of yesterday's NY session and of last week.
@@ -35,7 +35,7 @@ Times shown to the user are Asia/Ho_Chi_Minh. Trading days run 17:00 → 17:00 A
 - `TELEGRAM_OWNER_ID`: the only user whose private messages are trade commands.
 - `SOCKET_TOKEN`: the secret EAs send in HELLO. Without it the bridge does not start.
 - `TV_SESSION` + `TV_SIGNATURE`: optional TradingView login; anonymous unless both are set. `TV_SERVER`: `data` (default, free accounts) or `prodata` (paid accounts, Essential and up).
-- `TIMEFRAME`: default `15`. Other values lose features: the short-SL warning needs `15`, `/cisd` needs a number of minutes, the level lines never appear on `1`, the forecast lines never on `5` or below nor above `240`.
+- `TIMEFRAME`: default `15`. Other values lose features: the short-SL warning needs `15`, `/cisd` needs a number of minutes, the level lines never appear on `1`.
 - `LOG=1`: prints routine logs. Set it locally, leave it out on the server.
 
 ## Rules for every file
@@ -54,8 +54,8 @@ Times shown to the user are Asia/Ho_Chi_Minh. Trading days run 17:00 → 17:00 A
 
 | Working on | Read |
 | --- | --- |
-| session loop, bot commands, orders, settings, `/liq`, `/cisd`, short-SL warning, price-run forecast | `src/CLAUDE.md` |
-| CISD, RSI fan, MACD, day levels, `hourRange`, `volAhead` | `src/indicators/CLAUDE.md` |
+| session loop, bot commands, orders, settings, `/liq`, `/cisd`, short-SL warning | `src/CLAUDE.md` |
+| CISD, RSI fan, MACD, day levels, `hourRange` | `src/indicators/CLAUDE.md` |
 | M15 message or buttons | `src/outputs/CLAUDE.md` |
 | trade commands, TCP protocol, auto BE, `BE <min>` | `src/bridge/CLAUDE.md` and `mt5/CLAUDE.md` |
 | calendar, event results | `src/calendar/CLAUDE.md` |

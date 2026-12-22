@@ -26,10 +26,6 @@ export const SILENT_WHEN_UNCHANGED = true; // tin không đổi trạng thái g�
 export const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 export const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 export const FORWARD_CHAT_ID = process.env.FORWARD_CHAT_ID || null; // kênh B nhận bản forward tin đổi màu MACD hoặc có CISD, trống => tắt
-// Dự đoán giá đi thêm từ mỗi entry, dòng "Dự đoán …" của tin có ⭐️ (src/forecast.js)
-export const FORECAST_HOURS = 4; // tính trong bấy nhiêu giờ sau khi lệnh khớp, dừng sớm khi chạm SL
-export const FORECAST_SHARES = [0.5, 0.25]; // 2 số của mỗi entry: mức mà 1/2 và 1/4 số kèo đi được ít nhất
-export const FORECAST_SPREAD = 0.2; // spread vàng ước tính, đơn vị giá
 
 // Cụm server WebSocket: 'data' cho tài khoản miễn phí, 'prodata' cho tài khoản trả phí (Essential trở lên).
 // Sai cụm thì TradingView trả lỗi "pro on free cluster"

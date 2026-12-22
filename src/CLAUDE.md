@@ -5,7 +5,7 @@
 - `runSession()` never rejects; it resolves `true` if the session received data. `index.js` then reconnects after 5 s. After a session with no data (bad login, blocked IP, wrong symbol) the wait doubles up to 60 s, so a lasting failure does not hit tradingview.com every 5 s. The range bot uses the same backoff.
 - A close is detected when the forming candle's `time` changes, i.e. when the next candle opens. The 16:45 NY candle is therefore reported at 18:00 NY and Friday's last one on Sunday; code that compares a candle with "now" must allow for that. While the market is closed the connection is kept (`staleWatchdog` does not count), so that report still happens.
 - The first update after connecting only records the open time and seeds `rememberPlans`. A candle that closes while the connection is down is never reported: no message, and `/cisd` does not see it.
-- `maxBars: HISTORY` makes each close analyse the same 499 closed bars a fresh connection would load. Checked identical to keeping the whole history over 10,157 M15 closes, except `volAhead`, which uses every previous day in the window; about 65 µs per close.
+- `maxBars: HISTORY` makes each close analyse the same 499 closed bars a fresh connection would load. Checked identical to keeping the whole history over 10,157 M15 closes; about 50 µs per close.
 - Order on each close: `rememberPlans` → `onClosedCandle` → `publish`.
 - `analyzeClosedCandle` returns one flat object `r`. `outputs/signal.js`, `orders.js`, `autotrade.js` and `slwarn.js` read its fields by name.
 - `publish` uses `stateChanged` for the bell and `signalCount` for the forward, both from `outputs/signal.js`, so a message has ⭐ exactly when it is forwarded.
@@ -40,19 +40,3 @@
 - `bot.js` and `fire()` in `autotrade.js` append the line after `sendToEas`, also when no EA received the order.
 - Measured on M15, July–December 2026, on candles with a CISD, a MACD BUY/SELL change or an RSI fan: about 12% of Close and 13% of Good orders are flagged. 52% / 65% of those hit the SL within an hour of the fill, against 33% / 50% of the others. The thresholds were chosen on the same data.
 - It marks orders likely to be stopped early, not losing ones: Close expectancy is about the same in both groups. "SL inside the recent swing low" was tested and separated nothing.
-
-## Price-run forecast (`forecast.js`)
-
-- The two `Dự đoán` lines of ⭐ messages: how much further price goes from each entry, in price units, within 4 hours of the fill and before the SL. Half of the trades go at least the first number, 1 in 4 the second. Entry and SL are those of the copy buttons.
-- It forecasts the distance, never the result. Winning cannot be forecast from what the bot sees, so do not try to add it: a logistic model on 23 features (CISD, RSI, MACD, D1 trend, position in the day…) scored AUC 0.51–0.55 on later data, and Close orders reached 1R before the SL 49% of the time, 2R 32%, 3R 24%, which is a coin flip minus the spread.
-- Share of the filled orders that reached the two numbers (target 50 / 25), with LIMITs expiring after 120 min:
-
-  | Data | Close | Good | Deep (first entry) |
-  | --- | --- | --- | --- |
-  | M15, July–December 2026, 3,473 ⭐ | 50 / 26 | 48 / 26 | 50 / 25 |
-  | H1, January 2025–December 2026, 3,677 ⭐ | 49 / 25 | 45 / 24 | 45 / 23 |
-
-  On M15 every month was within 43–52 / 20–30 and every 4-hour block of the day within 45–52 / 22–30.
-- Good's numbers are smaller than Close's because its entry is nearer to the same SL. In R the first is the same and the second larger (median 0.9 and 2.7, against 0.9 and 2.2 for Close).
-- Not counted: break-even, an SL moved by hand, USD news. With `/autobe 1` only about 25–32% of the orders reach the first number and 11–13% the second (a rough figure from M15 candles).
-- After 13:00 NY on Friday the numbers are too high: 42 / 15 for Close (104 orders).
