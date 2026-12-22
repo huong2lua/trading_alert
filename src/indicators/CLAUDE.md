@@ -31,3 +31,10 @@ Pure functions over the closed candles (oldest → newest, last = just closed). 
 
 - `calcATR` (`atr.js`) is shared with `src/range/calc.js`.
 - `hourRange` (`hourrange.js`) is used only by the short-SL warning (`src/slwarn.js`). It is `null` on any timeframe other than M15, the only one its thresholds were measured on.
+
+## Volatility of the next 4 hours (`volahead.js`)
+
+- `volAhead` is used only by the price-run forecast (`src/forecast.js`). ATR × a constant was tried instead: right on average, but it ignores the time of day. By 2-hour block, the share of Close orders that reached the second number went from 14% (02–04h VN) to 36% (06–10h VN); with `volAhead` it stays within 23–28% (target 25%).
+- It is an array, one number per previous day, and the forecast averages the odds over the days. Averaging the days into one number first was tried: only 22–24% of the orders reached the second number, 18–22% at 00–04h VN.
+- Friday's window is cut at 17:00 NY. Without the cut, Close after 13:00 NY got 35 / 9 instead of 42 / 15 (target 50 / 25).
+- The 499 candles hold about 5 previous days on M15 and 21 on H1.

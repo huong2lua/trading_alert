@@ -10,12 +10,15 @@
 #CISD <b>TĂNG</b>: đóng trên <code>4133.335</code>
 #RSI <b>TĂNG</b>: 66.17
 Chạm PDH/NYH <code>4133.99</code>: đóng trên
+Dự đoán BUY 4h, giá đi thêm:
+Close 6–12 · Good 4–10 · Deep 7–13
 
 🕯️0.8x_ATR(7.1) #T0100 #D10072026
 ```
 
 - The number before ⭐ is `signalCount` (1–3): MACD state change, CISD, RSI fan. A level touch does not count. With no signal there is no prefix.
 - `session.js` rings the bell only on a MACD state change, and forwards when `signalCount > 0`.
+- The two `Dự đoán` lines (`forecastLines`) appear only with ⭐. The numbers are distances from the entry, not prices, and what they mean is in `src/CLAUDE.md`. The side is the CISD's, else the RSI fan's, else the MACD's. Rounded to integers, the two numbers of an entry were never equal on M15 (3,473 ⭐, July–December 2026).
 - Only the first and the last line carry emoji.
 - Blank lines are separators: filter the line list by `null`, never by `Boolean`.
 - `#T` and `#D` are the send time in Vietnam, not the candle's time. Range and ATR are rounded to 1 decimal for display only.
