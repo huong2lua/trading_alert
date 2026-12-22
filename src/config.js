@@ -66,6 +66,7 @@ export const AUTO_BE_MAX_MIN = 1440;
 export const ARM_DEFAULT_HOURS = 4; // hẹn không ghi thời hạn => tự hủy sau 4 giờ
 export const ARM_MAX_HOURS = 8;
 export const ARM_MAX_LAG_SEC = 120; // nến đóng quá lâu mới được báo (nghỉ phiên 17–18h NY, cuối tuần) => không tự vào lệnh
+export const ARM_S_MIN_SL_ATR = 0.5; // kiểu S: khoảng SL ngắn hơn bấy nhiêu ATR => lấy SL của Deep
 // ===== /liq: phiên New York (giờ America/New_York, tự theo DST) =====
 export const NY_SESSION_START = 8; // 08:00 NY
 export const NY_SESSION_END = 17; // 17:00 NY

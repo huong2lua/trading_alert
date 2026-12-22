@@ -26,7 +26,8 @@
 
 ## `/cisd` auto-entry (`autotrade.js`)
 
-- The syntax is in `USAGE` and `parseArm`. Options `C`/`G`/`D` are the copy-button orders. `S` exists only here: a LIMIT at `cisdLevel` with Close's SL, or Deep's SL when the level lies beyond Close's.
+- The syntax is in `USAGE` and `parseArm`. Options `C`/`G`/`D` are the copy-button orders. `S` exists only here: a LIMIT at `cisdLevel` with Close's SL, or Deep's SL when Close's is less than `ARM_S_MIN_SL_ATR` (0.5) × ATR from the level.
+- That switch happens on about 15% of CISD candles (172 of 1,177, M15, July–December 2026). On 5 more the SL is just as short but a long wick puts Close's SL beyond Deep's: Close's is kept, because Deep's would be closer to the entry or on its wrong side. The rule is for `S` only: Close's own SL is always at least 1 ATR from its entry and Good's at least 0.618.
 - One arm per side; a new one replaces it. It fires once: the arm is removed and the file written *before* the orders go out, so an error in between cannot fire twice. It is used up even when no EA is connected.
 - `decide`, `armOrders` and `parseArm` are pure. An order's text goes through `parseCommand`, so it is exactly what the copy button would paste, with TP from the arm's `X` or `/tpr` and the default expiry from `/exp` at fire time.
 - A signal on a candle that closed more than `ARM_MAX_LAG_SEC` (120 s) ago is `stale`: no order at an old price, the arm stays and the owner is told. This covers the 16:45 NY candle, Friday's last one and data after a disconnect.
