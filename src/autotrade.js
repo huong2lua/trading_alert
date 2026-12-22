@@ -14,7 +14,7 @@ import { sendToEas } from './bridge/dispatch.js';
 import { notifyOwner } from './outputs/telegram.js';
 import { slWarning } from './slwarn.js';
 import { tagged } from './log.js';
-import { esc, hhmm, ddmm } from './calendar/format.js';
+import { esc, hhmm, ddmm } from './format.js';
 import { round } from './utils.js';
 import { readJson, tryWriteJson } from './storage.js';
 

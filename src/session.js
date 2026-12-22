@@ -15,23 +15,23 @@ import {
 } from './config.js';
 import { analyzeClosedCandle } from './analyze.js';
 import { staleWatchdog } from './market.js';
-import { formatMessage0, sendTelegram, forwardTelegram, buildKeyboard } from './outputs/telegram.js';
+import { sendTelegram, forwardTelegram } from './outputs/telegram.js';
+import { formatMessage0, buildKeyboard, stateChanged, signalCount } from './outputs/signal.js';
 import { onClosedCandle } from './autotrade.js';
 import { rememberPlans, REMEMBER_CANDLES } from './slwarn.js';
 
 // Gửi tin cho nến vừa đóng; đổi trạng thái, có CISD hoặc có RSI quạt mở thì forward sang kênh B
 function publish(result) {
   if (!result) return;
-  const changed = CHANGE_MODE === 'signal' ? result.signalChanged : result.macdChanged;
-  const hasEvent = Boolean(result.cisd || result.rsiFan);
-  if (SEND_ONLY_ON_CHANGE && !changed && !hasEvent) return;
+  const hasSignal = signalCount(result, CHANGE_MODE) > 0;
+  if (SEND_ONLY_ON_CHANGE && !hasSignal) return;
 
   // console.log(result); // open only when test
   sendTelegram(formatMessage0(result, { mode: CHANGE_MODE }), {
     replyMarkup: buildKeyboard(result),
-    silent: SILENT_WHEN_UNCHANGED && !changed, // chỉ có chuông khi đổi trạng thái
+    silent: SILENT_WHEN_UNCHANGED && !stateChanged(result, CHANGE_MODE), // chỉ có chuông khi đổi trạng thái
   }).then((msg) => {
-    if ((changed || hasEvent) && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
+    if (hasSignal && FORWARD_CHAT_ID && msg) forwardTelegram(TELEGRAM_CHAT_ID, msg.message_id, FORWARD_CHAT_ID);
   });
 }
 

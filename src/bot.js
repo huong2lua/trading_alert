@@ -1,6 +1,7 @@
 import { bot } from './outputs/telegram.js';
 import { getFFEvents } from './calendar/store.js';
-import { todayMessage, weekMessage, esc, hhmm } from './calendar/format.js';
+import { todayMessage, weekMessage } from './calendar/format.js';
+import { esc, hhmm } from './format.js';
 import { TELEGRAM_OWNER_ID, BRIDGE_SYMBOLS, TRADE_MAX_AGE_SEC } from './config.js';
 import { parseCommand, describe, describeLine, orderKeyboard } from './bridge/command.js';
 import { listClients } from './bridge/tcp.js';
@@ -11,7 +12,7 @@ import { cancelAutoBe, oldEas } from './bridge/autobe.js';
 import { rangeNow } from './range/scheduler.js';
 import { cisdCommand } from './autotrade.js';
 import { slWarning } from './slwarn.js';
-import { scheduleBe, cancelBe } from './bridge/bedelay.js';
+import { beDelayReply, cancelBe } from './bridge/bedelay.js';
 
 const HTML = { parse_mode: 'HTML' };
 
@@ -133,7 +134,8 @@ bot.on('message:text', async (ctx) => {
   if (!isOwner(ctx)) return;
   const text = ctx.message.text;
   if (text.startsWith('/')) return;
-  const replyTo = { reply_parameters: { message_id: ctx.message.message_id } };
+  // trả lời kèm trích tin lệnh
+  const reply = (html, extra) => ctx.reply(html, { ...HTML, reply_parameters: { message_id: ctx.message.message_id }, ...extra });
 
   try {
     const cmd = parseCommand(text);
@@ -145,20 +147,12 @@ bot.on('message:text', async (ctx) => {
     if (age > TRADE_MAX_AGE_SEC) {
       console.warn(`[BRIDGE] Bỏ lệnh cũ ${age}s: ${describeLine(cmd)}`);
       const at = hhmm(ctx.message.date * 1000);
-      return void (await ctx.reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi EA.`, { ...HTML, ...replyTo }));
+      return void (await reply(`⚠️ Lệnh gửi lúc ${at} đã quá cũ (bot vừa khởi động lại) nên KHÔNG gửi EA.`));
     }
 
-    const who = esc(describe({ ...cmd, kind: 'BE', delayMin: undefined }));
-    // Hẹn BE: chưa gửi EA, tới giờ bedelay.js tự gửi và báo
-    if (cmd.kind === 'BE' && cmd.delayMin) {
-      const { dueAt, replaced } = scheduleBe(cmd);
-      const over = replaced ? `\n(ghi đè hẹn lúc ${hhmm(replaced)})` : '';
-      return void (await ctx.reply(`⏳ Hẹn ${who} sau ${cmd.delayMin}p (lúc ${hhmm(dueAt)})${over}`, { ...HTML, ...replyTo }));
-    }
-    if (cmd.kind === 'BE_OFF') {
-      const old = cancelBe(cmd);
-      return void (await ctx.reply(old ? `✅ Đã hủy hẹn ${who} lúc ${hhmm(old)}` : `Không có hẹn ${who} nào đang chờ.`, { ...HTML, ...replyTo }));
-    }
+    // Hẹn BE / hủy hẹn: chưa gửi gì cho EA, tới giờ bedelay.js tự gửi và báo
+    const delayed = beDelayReply(cmd);
+    if (delayed) return void (await reply(delayed));
     const dropped = cmd.kind === 'BE' ? cancelBe(cmd) : null; // BE ngay => bỏ hẹn cùng cặp + @id
 
     const sent = sendToEas(cmd);
@@ -172,15 +166,10 @@ bot.on('message:text', async (ctx) => {
     const warn = slWarning(cmd); // lệnh Close/Good có SL ngắn: chỉ nhắc, lệnh đã gửi
     const extra = [warn, dropped ? `(đã bỏ hẹn BE lúc ${hhmm(dropped)})` : null].filter(Boolean);
 
-    await ctx.reply(
-      [result, ...extra].join('\n'),
-      {
-        ...HTML,
-        ...replyTo,
-        // lệnh vào: kèm nút copy entry / TP / mức R / SL (hiện cả khi 0 EA để vào tay)
-        reply_markup: cmd.kind === 'order' ? orderKeyboard(cmd) : undefined,
-      },
-    );
+    await reply([result, ...extra].join('\n'), {
+      // lệnh vào: kèm nút copy entry / TP / mức R / SL (hiện cả khi 0 EA để vào tay)
+      reply_markup: cmd.kind === 'order' ? orderKeyboard(cmd) : undefined,
+    });
   } catch (err) {
     console.error('Lệnh trade lỗi:', err.message);
   }

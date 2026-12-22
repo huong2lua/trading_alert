@@ -1,7 +1,7 @@
 import { round } from '../utils.js';
 const LEVELS = [0.382, 0.5, 0.618, 0.786, 1, 2];
 // Hậu tố key của từng mức: 0382, 0500, 0618, 0786, 1000, 2000 (upper0382 … lower2000).
-// orderPlans (src/orders.js) đọc key theo tên; nút nhãn Good (outputs/telegram.js) liệt kê đủ 6 mức
+// orderPlans (src/orders.js) đọc key theo tên; nút nhãn Good (outputs/signal.js) liệt kê đủ 6 mức
 export const LEVEL_KEYS = LEVELS.map((m) => String(Math.round(m * 1000)).padStart(4, '0'));
 
 // ATR kiểu Wilder (RMA), seed = trung bình len TR đầu. Một vòng, không tạo mảng TR

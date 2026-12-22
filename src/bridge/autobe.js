@@ -2,7 +2,7 @@ import { getAutoBeMin } from '../settings.js';
 import { broadcast, clientLabel, listClients } from './tcp.js';
 import { tagged } from '../log.js';
 import { notifyOwner } from '../outputs/telegram.js';
-import { esc } from '../calendar/format.js';
+import { esc } from '../format.js';
 
 // =====================
 // Tự BE: bật bằng /autobe <N>. EA (mt5/ea.mq5, bản 6.50 trở lên) tự làm: lệnh BUY/SELL mang theo beMin, beOffset

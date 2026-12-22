@@ -1,5 +1,5 @@
 // Nội dung tin nhắn Telegram (HTML) cho biên độ ngày. Giá đặt trong <code> để bấm là copy.
-import { esc } from '../calendar/format.js';
+import { esc } from '../format.js';
 import { pad2 } from '../time.js';
 import { checkTargets } from './calc.js';
 

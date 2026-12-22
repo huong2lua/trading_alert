@@ -38,8 +38,7 @@ export const credentials = process.env.TV_SESSION && process.env.TV_SIGNATURE
 
 // ===== Economic calendar (ForexFactory) =====
 export const FF_URL = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
-export const CAL_TZ = 'Asia/Ho_Chi_Minh';
-export const CAL_DIGEST_HOUR = 7; // giờ gửi bản tin buổi sáng (theo CAL_TZ)
+export const CAL_DIGEST_HOUR = 7; // giờ gửi bản tin buổi sáng (giờ VN)
 export const CAL_PRE_ALERT_MIN = 30; // báo trước bao nhiêu phút
 export const CAL_TICK_MS = 10_000; // chu kỳ kiểm tra để báo trước
 export const CAL_DIGEST_CHAT_ID = process.env.CAL_DIGEST_CHAT_ID || TELEGRAM_CHAT_ID;

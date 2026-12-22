@@ -1,5 +1,4 @@
 import {
-  CAL_TZ,
   CAL_DIGEST_HOUR,
   CAL_PRE_ALERT_MIN,
   CAL_TICK_MS,
@@ -10,7 +9,7 @@ import {
   CAL_RESULT_GIVEUP_MIN,
 } from '../config.js';
 import { sendTelegram } from '../outputs/telegram.js';
-import { dateKey, zonedParts } from '../time.js';
+import { VN_TZ, dateKey, zonedParts } from '../time.js';
 import { getFFEvents } from './store.js';
 import { digestMessage, preAlertMessage, resultMessage } from './format.js';
 import { fetchTvActuals, matchActual, usdBias } from './actuals.js';
@@ -40,7 +39,7 @@ function groupByTime(list) {
 
 // ===== Bản tin buổi sáng: 24 giờ tới =====
 async function maybeDigest(events, now) {
-  const vn = zonedParts(now, CAL_TZ);
+  const vn = zonedParts(now, VN_TZ);
   const today = dateKey(vn);
   if (lastDigestDate === today || vn.hour !== CAL_DIGEST_HOUR) return;
   lastDigestDate = today;
