@@ -47,6 +47,7 @@ export const SL_MAX_PIPS = 1000; // lệnh gõ tay: số ≤ mức này là pips
 export const ARM_DEFAULT_HOURS = 4; // hẹn không ghi thời hạn => tự hủy sau 4 giờ
 export const ARM_MAX_HOURS = 8;
 export const ARM_MAX_LAG_SEC = 120; // nến đóng quá lâu mới được báo (nghỉ phiên, cuối tuần, mất kết nối) => không tự vào lệnh
+export const ARM_S_MIN_SL_ATR = 0.5; // kiểu S: khoảng SL ngắn hơn bấy nhiêu ATR => lấy SL của Deep
 // ===== Bridge: các cặp được phép bắn lệnh =====
 // Lệnh có tiền tố cặp: "BTC BUY 95000 SL 94200 R25", "EU SL 1.0830". Không ghi => BRIDGE_DEFAULT_SYMBOL.
 // key = tên gửi EA (EA tự dò hậu tố broker: BTCUSDm, EURUSD.c, ...). digits: làm tròn nút copy. beOffset: đơn vị giá.

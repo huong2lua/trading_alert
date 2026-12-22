@@ -5,6 +5,7 @@ import {
   ARM_DEFAULT_HOURS,
   ARM_MAX_HOURS,
   ARM_MAX_LAG_SEC,
+  ARM_S_MIN_SL_ATR,
   SYMBOL,
 } from './config.js';
 import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText, makePlan, validSlPips, pipsToPrice, slFromPips, SL_PIPS_HINT } from './orders.js';
@@ -34,7 +35,7 @@ const TF_LABEL = `M${TIMEFRAME}`;
 const CISD_NAME = { BUY: 'CISD TĂNG', SELL: 'CISD GIẢM' };
 const LEVEL_OP = { BUY: '≤', SELL: '≥' }; // BUY: giá phải xuống chạm mức, SELL: lên chạm mức
 const NUM_RE = /^\d+(?:\.\d+)?$/;
-// Hẹn có thêm S = CISD: LIMIT đúng mức CISD, SL như Close
+// Hẹn có thêm S = CISD: LIMIT đúng mức CISD, SL của Close hoặc Deep, xem cisdLevelPlan
 const ARM_OPTIONS = [...OPTIONS, 'S'];
 const ARM_OPTION_NAME = { ...OPTION_NAME, S: 'CISD' };
 const OPT_WORD = { CLOSE: 'C', GOOD: 'G', DEEP: 'D', CISD: 'S', RETEST: 'S' }; // RETEST: tên cũ của S, vẫn nhận
@@ -154,23 +155,26 @@ export function decide(arm, r, nowMs, tfSec = TF_SEC, marketOpen = true) {
   return { action: lagSec <= ARM_MAX_LAG_SEC ? 'fire' : 'stale', reached, lagSec }; // tfSec null => NaN => stale
 }
 
-// S: LIMIT tại mức CISD, SL của Close; mức CISD nằm ngoài SL đó (BUY: ≤ SL) thì SL của Deep
-function cisdLevelPlan(side, level, plans, tpR) {
-  const beyond = (sl) => (side === 'BUY' ? level <= sl : level >= sl);
-  return makePlan(side, [level], beyond(plans.C.sl) ? plans.D.sl : plans.C.sl, tpR);
+// S: LIMIT tại mức CISD, SL của Close. Khoảng SL dưới ARM_S_MIN_SL_ATR × ATR (gồm cả mức CISD nằm ngoài SL Close)
+// thì lấy SL của Deep, trừ khi SL Deep còn gần hơn (nến râu dài)
+function cisdLevelPlan(side, r, plans, tpR) {
+  const { C, D } = plans;
+  const dist = (sl) => (side === 'BUY' ? r.cisdLevel - sl : sl - r.cisdLevel); // âm = SL sai phía
+  const short = dist(C.sl) < ARM_S_MIN_SL_ATR * r.atr;
+  return makePlan(side, [r.cisdLevel], short && dist(D.sl) > dist(C.sl) ? D.sl : C.sl, tpR);
 }
 
 /**
  * Lệnh của từng kiểu entry trong hẹn, tính từ nến r với TP = tpR × khoảng SL (thuần). Chuỗi lệnh dựng bằng orderPlans/orderText
  * (với R, EXP, @id của hẹn) rồi qua parseCommand như lệnh gõ tay: SL/TP sai phía => error, không gửi.
- * S (CISD): entry = mức CISD (r.cisdLevel), SL như Close; mức CISD nằm ngoài SL Close thì lấy SL Deep.
+ * S (CISD): entry = mức CISD (r.cisdLevel), SL của Close hoặc Deep (cisdLevelPlan).
  * Hẹn có sl: SL của mọi kiểu cách entry (Deep: entry 2) đúng số pips đó.
  * Trả [{ opt, text, cmd } | { opt, text, error }].
  */
 export function armOrders(arm, r, tpR) {
   const plans = orderPlans(r, tpR)[arm.side];
   return arm.opts.map((opt) => {
-    const base = opt === 'S' ? cisdLevelPlan(arm.side, r.cisdLevel, plans, tpR) : plans[opt];
+    const base = opt === 'S' ? cisdLevelPlan(arm.side, r, plans, tpR) : plans[opt];
     const plan = arm.sl == null ? base : makePlan(arm.side, base.entries, slFromPips(arm.side, base.entries, arm.sl), tpR);
     const text = `${orderText(plan, arm.risk)}${arm.exp === null ? '' : ` EXP${arm.exp}`}${arm.target ? ` @${arm.target}` : ''}`;
     const cmd = parseCommand(text);
@@ -250,7 +254,7 @@ const USAGE = [
   'Cú pháp hẹn (C = Close, G = Good, D = Deep, S = CISD):',
   '<code>/cisd buy g</code>: CISD tăng kế tiếp ➜ BUY Good',
   '<code>/cisd buy g d</code>: 2 kiểu cùng lúc, mỗi kiểu 1 R',
-  '<code>/cisd buy s</code>: LIMIT đúng mức CISD, SL như Close (mức CISD vượt SL Close thì lấy SL Deep)',
+  `<code>/cisd buy s</code>: LIMIT đúng mức CISD, SL như Close (khoảng SL dưới ${ARM_S_MIN_SL_ATR} ATR thì lấy SL Deep)`,
   '<code>/cisd buy g x3</code>: TP 1:3 riêng cho hẹn này (mặc định theo /tpr)',
   `<code>/cisd buy g sl100</code>: SL cách entry 100 pips = ${pipsToPrice(100)} giá (Deep: tính từ entry 2)`,
   '<code>/cisd buy g 4120</code>: chỉ vào sau khi giá đã xuống chạm 4120 (SELL: lên chạm)',
