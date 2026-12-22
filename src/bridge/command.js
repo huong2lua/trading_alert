@@ -1,10 +1,12 @@
 import { round } from '../utils.js';
 import { getExpMin, getAutoBeMin, validExp, normExp, EXP_MAX } from '../settings.js';
-import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL } from '../config.js';
+import { BRIDGE_SYMBOLS, BRIDGE_DEFAULT_SYMBOL, SL_MAX_PIPS } from '../config.js';
+import { validSlPips, slFromPips, SL_PIPS_HINT } from '../orders.js';
 
 // Cú pháp lệnh gửi vào bot (không phân biệt hoa/thường):
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25
 //   BUY 4152.35 SL 4146.15 R25                      (TP không bắt buộc)
+//   BUY 4152.35 SL100 R25                          (chỉ vàng: SL ≤ SL_MAX_PIPS là số pips, tính từ entry xa hơn)
 //   SELL 4155.45-4156.5 SL 4161.65 TP 4143.05 R25   (tối đa 2 entry, chia đều risk)
 //   BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60     (LIMIT hết hạn sau 60 phút, EXP0 = GTC;
 //                                                    không ghi => lấy mặc định /exp)
@@ -71,7 +73,7 @@ function parseTargetless(text) {
     const restText = rest.join(' ');
     if (!KEYWORD.test(restText)) return null; // không phải lệnh
     if (first === ALL_SYMBOL) {
-      const cmd = parseBody(restText);
+      const cmd = parseBody(restText, ALL_SYMBOL);
       if (!cmd || cmd.error) return cmd;
       if (!ALL_KINDS.includes(cmd.kind)) return { error: 'ALL chỉ dùng với CLOSE [BUY|SELL], CANCEL, BE' };
       return { ...cmd, sym: ALL_SYMBOL };
@@ -81,11 +83,14 @@ function parseTargetless(text) {
     text = restText;
   }
 
-  const cmd = parseBody(text);
+  const cmd = parseBody(text, sym);
   return cmd && !cmd.error ? { ...cmd, sym } : cmd;
 }
 
-function parseBody(text) {
+// Vàng: số SL nhỏ thế này không thể là giá => là số pips
+const isSlPips = (sym, sl) => sym === BRIDGE_DEFAULT_SYMBOL && sl <= SL_MAX_PIPS;
+
+function parseBody(text, sym) {
   if (text === 'BE') return { kind: 'BE' };
   if (text === 'CANCEL') return { kind: 'CANCEL' };
 
@@ -93,22 +98,28 @@ function parseBody(text) {
   if (close) return { kind: 'CLOSE', side: close[1] ?? null };
 
   const level = text.match(LEVEL_RE);
+  // SL đứng riêng dời SL mọi lệnh tới 1 giá: "SL 100" mà gửi đi là đặt SL ở giá 100, coi như mất SL
+  if (level?.[1] === 'SL' && isSlPips(sym, Number(level[2])))
+    return { error: `SL ${level[2]}: lệnh dời SL phải ghi giá (vd: SL 4146.15), số pips chỉ dùng trong lệnh BUY/SELL` };
   if (level) return { kind: level[1], price: Number(level[2]) };
 
   const side = text.match(/^(BUY|SELL)\b/)?.[1];
-  return side ? parseOrder(side, text) : null;
+  return side ? parseOrder(side, text, sym) : null;
 }
 
-function parseOrder(side, text) {
+function parseOrder(side, text, sym) {
   const entryMatch = text.match(ENTRY_RE[side]);
   if (!entryMatch) return { error: `Thiếu entry (vd: ${side} 4152.35 hoặc ${side} 4147.47-4146.15)` };
 
   const entries = [entryMatch[1], entryMatch[2]].filter(Boolean).map(Number);
-  const sl = pick(text, SL_RE);
+  const slRaw = pick(text, SL_RE);
   const tp = pick(text, TP_RE);
   const risk = pick(text, R_RE);
 
-  if (sl === null) return { error: 'Thiếu SL' };
+  if (slRaw === null) return { error: 'Thiếu SL' };
+  const slPips = isSlPips(sym, slRaw) ? slRaw : null;
+  if (slPips !== null && !validSlPips(slPips)) return { error: `SL ${slPips} không hợp lệ: ghi giá SL hoặc ${SL_PIPS_HINT}` };
+  const sl = slPips === null ? slRaw : slFromPips(side, entries, slPips);
   if (risk === null) return { error: 'Thiếu R (vd: R25 = rủi ro 25$)' };
   if (!(risk > 0)) return { error: 'R phải > 0' };
 
@@ -122,7 +133,7 @@ function parseOrder(side, text) {
     if (tp !== null && (isBuy ? tp <= e : tp >= e)) return { error: `TP ${tp} nằm sai phía entry ${e}` };
   }
 
-  return { kind: 'order', side, entries, sl, tp, risk, exp: exp === null ? null : normExp(exp) };
+  return { kind: 'order', side, entries, sl, tp, risk, exp: exp === null ? null : normExp(exp), slPips };
 }
 
 // Id lệnh gửi EA (EA chỉ dùng để ghi log): thời điểm gửi (ms, hệ 36), thêm ".N" khi nhiều lệnh cùng 1 ms
@@ -185,7 +196,7 @@ function describeBody(cmd) {
     const tp = cmd.tp === null ? ' · X TP' : '';
     const expVal = cmd.exp ?? getExpMin();
     const exp = `${expVal > 0 ? `Hết hạn: ${expVal}p` : 'GTC'}${cmd.exp === null ? ' (mặc định)' : ''}`;
-    return `${cmd.side} ${cmd.entries.join(' - ')}${n > 1 ? ` (${n} lệnh)` : ''} · SL ${cmd.sl}${tp} · ${cmd.risk}$\n${exp}`;
+    return `${cmd.side} ${cmd.entries.join(' - ')}${n > 1 ? ` (${n} lệnh)` : ''} · SL ${cmd.sl}${cmd.slPips ? ` (${cmd.slPips} pips)` : ''}${tp} · ${cmd.risk}$\n${exp}`;
   }
   if (cmd.kind === 'SL' || cmd.kind === 'TP') return `${cmd.kind} all ${cmd.price}`;
   if (cmd.kind === 'CLOSE') return cmd.side ? `CLOSE ${cmd.side}` : cmd.sym === ALL_SYMBOL ? 'CLOSE' : 'CLOSE all';

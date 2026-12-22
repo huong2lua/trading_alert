@@ -39,6 +39,10 @@ export const SL_WARN = { C: 0.7, G: 0.45 };
 export const LIMIT_EXPIRY_MINUTES = 240; // thời hạn LIMIT mặc định (phút, 0 = GTC), đổi bằng /exp
 export const AUTO_BE_MINUTES = 0; // EA tự BE mỗi lệnh N phút sau khi khớp (0 = tắt), đổi bằng /autobe
 export const AUTO_BE_MAX_MIN = 1440;
+// SL theo pips (chỉ vàng), dùng cho hẹn /cisd và lệnh BUY/SELL gõ tay: SL100 = cách entry 100 pips
+export const PIP_SIZE = 0.1; // 1 pip = 0.1 giá => SL100 = 10 giá
+export const SL_MIN_PIPS = 10;
+export const SL_MAX_PIPS = 1000; // lệnh gõ tay: số ≤ mức này là pips, lớn hơn là giá. Phải luôn thấp hơn hẳn giá vàng
 // ===== Hẹn tự vào lệnh khi có CISD (/cisd, src/autotrade.js) =====
 export const ARM_DEFAULT_HOURS = 4; // hẹn không ghi thời hạn => tự hủy sau 4 giờ
 export const ARM_MAX_HOURS = 8;

@@ -17,6 +17,7 @@ const isOwner = (ctx) => ctx.chat?.type === 'private' && TELEGRAM_OWNER_ID && ct
 const HELP = [
   'Cú pháp lệnh gửi EA:',
   '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25</code>',
+  '<code>BUY 4152.35 SL100 TP 4164.75 R25</code> (SL cách entry 100 pips = 10 giá, chỉ vàng; 2 entry thì tính từ entry xa hơn)',
   '<code>SELL 4155.45-4156.5 SL 4161.65 TP 4143.05 R25</code> (2 entry, chia đôi R)',
   '<code>BUY 4152.35 SL 4146.15 TP 4164.75 R25 EXP60</code> (LIMIT hết hạn sau 60 phút, EXP0 = GTC; không ghi = mặc định /exp)',
   '<code>SL 4146.15</code> · <code>TP 4164.75</code> · <code>BE</code> · <code>CANCEL</code>',
