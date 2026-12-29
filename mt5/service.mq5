@@ -1,6 +1,10 @@
-#property strict
-#property version "6.50"
+#property service
+#property version "7.00"
 
+// Service của MT5: chạy nền, không cần chart, tự chạy lại khi mở MT5. Bot và chú thích ở đây vẫn gọi nó là "EA".
+// Cài: chép vào MQL5/Services, biên dịch, rồi Navigator > Services > Add service (cho phép trade, nhập Inputs) > Start.
+// GỠ BẢN EA CŨ KHỎI CHART TRƯỚC: hai bản cùng chạy trên một tài khoản thì mỗi lệnh vào hai lần.
+//
 // Nhận lệnh từ bot Telegram (repo fx, src/bridge/tcp.js) qua TCP.
 // Mỗi dòng là một JSON phẳng:
 //   {"id":"m3k9x-1","sym":"XAUUSD","type":"BUY","entry":4147.47,"sl":4140.15,"tp":4161.11,"risk":12.5,"exp":240,"beMin":30,"beOffset":0.1}
@@ -26,6 +30,7 @@ input int    SOCKET_PORT          = 3002;
 input string SOCKET_TOKEN         = "CHANGE_ME";
 // Id của EA này (chữ/số). Lệnh có hậu tố "@<id>" chỉ tới EA có id trùng (hoặc số tài khoản trùng); không hậu tố = mọi EA.
 input string EA_ID                = "";
+// Nghỉ giữa hai lần đọc socket (ms).
 input int    SOCKET_TIMER_MS      = 100;
 input int    RECONNECT_SECONDS    = 3;
 input long   MAGIC                = 2501153001;
@@ -52,10 +57,6 @@ input bool   CANCEL_ONLY_OWN_ORDERS = false;
 // Lệnh CLOSE: false = đóng MỌI position trên cặp được chỉ định (kể cả vào tay). true = chỉ position đúng MAGIC.
 input bool   CLOSE_ONLY_OWN_POSITIONS = false;
 
-// false = cho phép đổi chart sang cặp khác (EA chỉ tự chuyển chart khi symbol của chart không dùng được).
-// true = luôn ép chart về vàng như trước.
-input bool   FORCE_GOLD_CHART = false;
-
 //================ CONSTANTS =================//
 
 #define PING_INTERVAL_MS  20000    // nhịp gửi PING cho server
@@ -80,10 +81,10 @@ const string GOLD_CANDIDATES[] =
 
 //================ GLOBALS =================//
 
-long     g_last_login           = -1;
+long     g_last_login           = -1;  // -1 = chưa nhận tài khoản nào
 int      g_socket               = INVALID_HANDLE;
 string   g_socket_buffer        = "";
-datetime g_last_second          = 0;   // OnTimer: việc định kỳ (dò symbol, chart, expiry) chạy 1 lần/giây
+datetime g_last_second          = 0;   // RunStep: việc định kỳ (dò symbol vàng, hạn LIMIT, tự BE) chạy 1 lần/giây
 string   g_trade_symbol         = "";
 
 // Cache symbol khác vàng: tên chuẩn (BTCUSD) -> tên thật của broker (BTCUSDm)
@@ -99,10 +100,6 @@ bool     g_link_ok              = false;   // đã AUTH_OK trên kết nối hi�
 bool     g_connect_fail_logged  = false;   // mỗi đợt mất kết nối chỉ báo lỗi một lần
 
 ulong    g_broker_ms            = 0;       // từ lúc nào terminal nối được broker (GetTickCount64), 0 = đang mất kết nối
-
-bool     g_chart_recovering     = false;
-bool     g_pending_chart        = false;
-datetime g_last_chart_recovery  = 0;
 
 //================ LOG / STRING =================//
 
@@ -256,80 +253,6 @@ string ResolveSymbolFor(string base)
    Log(StringFormat("SYMBOL RESOLVED | %s -> %s", base, found));
 
    return found;
-}
-
-//================ CHART SYMBOL =================//
-
-string PickChartSymbol()
-{
-   if(IsUsableSymbol(g_trade_symbol))
-      return g_trade_symbol;
-
-   g_trade_symbol = ResolveGoldSymbol();
-
-   if(g_trade_symbol != "")
-      return g_trade_symbol;
-
-   for(int pass = 0; pass < 2; pass++)
-   {
-      bool selectedOnly = (pass == 0);   // 0 = Market Watch, 1 = toàn bộ broker
-      int  total        = SymbolsTotal(selectedOnly);
-
-      for(int i = 0; i < total; i++)
-      {
-         string symbol = SymbolName(i, selectedOnly);
-
-         if(TrySelect(symbol))
-            return symbol;
-      }
-   }
-
-   return "";
-}
-
-void SyncChartSymbol()
-{
-   // Ngăn gọi lồng nhau khi ChartSetSymbolPeriod phát sinh CHARTEVENT_CHART_CHANGE.
-   if(g_chart_recovering)
-      return;
-
-   string chartSymbol = Symbol();
-
-   bool needGoldChart = g_pending_chart &&
-                        !(IsUsableSymbol(g_trade_symbol) && chartSymbol == g_trade_symbol);
-
-   if(IsUsableSymbol(chartSymbol) && !needGoldChart)
-      return;
-
-   datetime now = TimeLocal();
-
-   if(now - g_last_chart_recovery < 2)
-      return;
-
-   g_last_chart_recovery = now;
-   g_chart_recovering    = true;
-
-   string safeSymbol = PickChartSymbol();
-
-   if(safeSymbol == "")
-   {
-      Log("NO SAFE CHART SYMBOL FOUND");
-      g_chart_recovering = false;
-      return;
-   }
-
-   ResetLastError();
-
-   bool requested = ChartSetSymbolPeriod(0, safeSymbol, (ENUM_TIMEFRAMES)Period());
-   int  errorCode = GetLastError();
-
-   Log(StringFormat("CHART SYMBOL RECOVERY | old=%s | new=%s | requested=%d | error=%d",
-                    chartSymbol, safeSymbol, (int)requested, errorCode));
-
-   if(requested)
-      ChartRedraw(0);
-
-   g_chart_recovering = false;
 }
 
 //================ NORMALIZE =================//
@@ -1130,7 +1053,7 @@ int ClosePositions(const string side, const string symbol)
 
 //================ EXPIRY DO EA QUẢN LÝ =================//
 // Khi broker không nhận expiration, lệnh đặt GTC và hạn lưu ở GlobalVariable
-// (còn qua restart EA/terminal). OnTimer kiểm tra mỗi giây và tự hủy khi tới hạn.
+// (còn qua restart EA/terminal). RunStep kiểm tra mỗi giây và tự hủy khi tới hạn.
 
 string ExpiryVarPrefix()
 {
@@ -1673,128 +1596,101 @@ void ProcessSignalJson(string json)
       ClosePositions(Upper(GetString(json, "side")), symbol);
 }
 
-//================ INIT / DEINIT =================//
+//================ KHỞI ĐỘNG =================//
 
-int OnInit()
+// Kiểm tra input. false = input sai, service dừng luôn, lý do nằm trong tab Experts.
+// Việc liên quan tới tài khoản để RunStep làm: mở MT5 thì service chạy trước khi đăng nhập xong.
+bool InitService()
 {
    if(SOCKET_PORT <= 0 || SOCKET_PORT > 65535)
    {
       Print("SOCKET_PORT must be between 1 and 65535");
-      return INIT_PARAMETERS_INCORRECT;
+      return false;
    }
 
    if(StringFind(SOCKET_HOST, "://") >= 0)
    {
       Print("SOCKET_HOST chỉ ghi IP hoặc domain, không có http://");
-      return INIT_PARAMETERS_INCORRECT;
+      return false;
    }
 
    if(SOCKET_TIMER_MS < 20)
    {
       Print("SOCKET_TIMER_MS must be >= 20");
-      return INIT_PARAMETERS_INCORRECT;
+      return false;
    }
 
    if(RECONNECT_SECONDS < 1)
    {
       Print("RECONNECT_SECONDS must be >= 1");
-      return INIT_PARAMETERS_INCORRECT;
+      return false;
    }
 
    if(MAX_RISK_MONEY < 0.0 || RISK_CURRENCY_FACTOR < 0.0 || MARKET_LOT_CAP < 0.0)
    {
       Print("MAX_RISK_MONEY, RISK_CURRENCY_FACTOR và MARKET_LOT_CAP phải >= 0");
-      return INIT_PARAMETERS_INCORRECT;
+      return false;
    }
 
    trade.SetExpertMagicNumber(MAGIC);
 
-   g_last_login   = (long)AccountInfoInteger(ACCOUNT_LOGIN);
-   g_trade_symbol = ResolveGoldSymbol();
-
-   g_pending_chart = FORCE_GOLD_CHART;
-   SyncChartSymbol();
-
-   EventKillTimer();
-
-   if(!EventSetMillisecondTimer(SOCKET_TIMER_MS))
-   {
-      Log(StringFormat("EVENT TIMER FAILED | error=%d", GetLastError()));
-      return INIT_FAILED;
-   }
-
-   Info(StringFormat("INIT | login=%I64d | server=%s | tradeSymbol=%s | currency=%s | riskFactor=%.0f | maxRisk=%.2f USD",
-                     g_last_login,
-                     AccountInfoString(ACCOUNT_SERVER),
-                     g_trade_symbol,
-                     AccountInfoString(ACCOUNT_CURRENCY),
-                     RiskCurrencyFactor(),
-                     MAX_RISK_MONEY));
-
-   // Vừa đổi input (vd. sửa lại token) thì nối ngay, không chờ hết thời gian nghỉ của lần lỗi trước.
-   g_next_connect_ms     = 0;
-   g_connect_fail_logged = false;
-   ConnectSignalSocket();
-
-   return INIT_SUCCEEDED;
+   return true;
 }
 
-void OnDeinit(const int reason)
-{
-   EventKillTimer();
+//================ VÒNG LẶP CHÍNH =================//
 
-   // Đổi symbol/timeframe: EA không bị unload, giữ socket để khỏi mất kết nối với server.
-   if(reason != REASON_CHARTCHANGE)
-      CloseSignalSocket("EA deinit");
-
-   Log(StringFormat("DEINIT | reason=%d", reason));
-}
-
-//================ CHART EVENT =================//
-
-void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
-{
-   if(id != CHARTEVENT_CHART_CHANGE)
-      return;
-
-   if(IsUsableSymbol(Symbol()))
-      return;
-
-   g_pending_chart = true;
-   SyncChartSymbol();
-}
-
-//================ TIMER =================//
-
-void OnTimer()
+// Một vòng, lặp lại sau mỗi SOCKET_TIMER_MS (service không có OnTimer).
+void RunStep()
 {
    long login = (long)AccountInfoInteger(ACCOUNT_LOGIN);
 
+   // MT5 chưa đăng nhập xong: chờ, kẻo bot thấy tài khoản số 0.
+   // Đang nối mà mất tài khoản thì đóng socket: để mở mà không đọc thì lệnh nằm chờ trong đó, lát sau mới bị đặt.
+   if(login <= 0)
+   {
+      g_last_login = -1;   // đăng nhập lại thì làm lại từ đầu, kể cả vẫn là tài khoản cũ
+
+      if(g_socket != INVALID_HANDLE)
+         CloseSignalSocket("MT5 chưa đăng nhập tài khoản");
+
+      return;
+   }
+
+   // Tài khoản đầu tiên từ lúc chạy, hoặc vừa đổi tài khoản (MT5 không nạp lại service như nạp lại EA).
    if(login != g_last_login)
    {
       g_last_login = login;
-      trade.SetExpertMagicNumber(MAGIC);
 
       g_trade_symbol         = "";
-      g_last_second          = 0;   // tick sau dò lại symbol vàng ngay
+      g_last_second          = 0;   // vòng sau dò lại symbol vàng ngay
       ArrayResize(g_sym_base, 0);
       ArrayResize(g_sym_real, 0);
       g_next_connect_ms      = 0;
       g_broker_ms            = 0;
-      g_pending_chart        = FORCE_GOLD_CHART;
 
       CloseSignalSocket("account changed");
 
-      Info(StringFormat("ACCOUNT CHANGED | login=%I64d | company=%s | server=%s | currency=%s",
+      Info(StringFormat("ACCOUNT | login=%I64d | company=%s | server=%s | currency=%s | riskFactor=%.0f | maxRisk=%.2f USD",
                         g_last_login,
                         AccountInfoString(ACCOUNT_COMPANY),
                         AccountInfoString(ACCOUNT_SERVER),
-                        AccountInfoString(ACCOUNT_CURRENCY)));
+                        AccountInfoString(ACCOUNT_CURRENCY),
+                        RiskCurrencyFactor(),
+                        MAX_RISK_MONEY));
+
+      // Không có chart nên không có biểu tượng nào cho biết quyền trade đang tắt.
+      if(!(bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !(bool)MQLInfoInteger(MQL_TRADE_ALLOWED))
+         Info("CHÚ Ý | quyền trade đang TẮT, lệnh gửi tới sẽ hỏng: bật nút Algo Trading và mục cho phép trade trong Properties của service");
 
       return;
    }
 
-   // Việc định kỳ chỉ cần 1 lần/giây; socket vẫn đọc mỗi tick (SOCKET_TIMER_MS)
+   // Đăng nhập lại cùng tài khoản: EA được MT5 nạp lại, service thì không, nên phải tự nhận ra lúc mất kết nối broker.
+   // Xem mỗi vòng, vì CheckAutoBe chỉ xem 1 lần/giây: lỡ mất thì nó xóa nhầm hẹn BE khi danh sách position chưa tải xong.
+   if(!(bool)TerminalInfoInteger(TERMINAL_CONNECTED))
+      g_broker_ms = 0;
+
+   // Việc định kỳ chỉ cần 1 lần/giây; socket vẫn đọc mỗi vòng (SOCKET_TIMER_MS)
    datetime now         = TimeLocal();
    bool     everySecond = (now != g_last_second);
 
@@ -1807,19 +1703,7 @@ void OnTimer()
          g_trade_symbol = ResolveGoldSymbol();
 
          if(g_trade_symbol != "")
-            Log("TRADE SYMBOL RESOLVED | " + g_trade_symbol);
-      }
-
-      SyncChartSymbol();
-
-      if(g_pending_chart &&
-         IsUsableSymbol(g_trade_symbol) &&
-         Symbol() == g_trade_symbol)
-      {
-         g_pending_chart = false;
-
-         Log(StringFormat("CHART RECOVERY COMPLETED | chartSymbol=%s | tradeSymbol=%s",
-                          Symbol(), g_trade_symbol));
+            Info("TRADE SYMBOL RESOLVED | " + g_trade_symbol);
       }
 
       // Trước ReadSignalSocket: server tắt thì mỗi lần thử nối lại có thể mất tới 2 giây.
@@ -1828,4 +1712,19 @@ void OnTimer()
    }
 
    ReadSignalSocket();
+}
+
+// Hàm sự kiện duy nhất của service. Bấm Stop hoặc tắt MT5 thì IsStopped() = true, có 3 giây để kết thúc.
+void OnStart()
+{
+   if(!InitService())
+      return;
+
+   while(!IsStopped())
+   {
+      RunStep();
+      Sleep(SOCKET_TIMER_MS);
+   }
+
+   CloseSignalSocket("service dừng");
 }

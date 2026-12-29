@@ -5,7 +5,7 @@ import { notifyOwner } from '../outputs/telegram.js';
 import { esc } from '../format.js';
 
 // =====================
-// Tự BE: bật bằng /autobe <N>. EA (mt5/ea.mq5, bản 6.50 trở lên) tự làm: lệnh BUY/SELL mang theo beMin, beOffset
+// Tự BE: bật bằng /autobe <N>. EA (mt5/service.mq5, hoặc bản EA cũ từ 6.50) tự làm: lệnh BUY/SELL mang theo beMin, beOffset
 // (toEaLines trong command.js), EA đếm N phút từ lúc lệnh KHỚP rồi dời SL của đúng lệnh đó; đang lỗ thì chờ có lời.
 // Server không hẹn giờ nên bot tắt hay EA mất kết nối thì BE vẫn chạy. File này chỉ lo phần trao đổi với EA:
 // tắt hẹn đang chờ (/autobe off), báo chủ bot khi EA đã dời SL xong, và nhắc khi EA còn bản cũ.
@@ -39,7 +39,7 @@ export function onEaReady(client) {
   const label = clientLabel(client);
   if (min === 0 || warned.has(label)) return;
   warned.add(label);
-  notifyOwner(`⚠️ EA ${esc(label)} là bản cũ nên KHÔNG tự BE được. Cài lại <code>mt5/ea.mq5</code> (6.50 trở lên) trên MT5 đó.`);
+  notifyOwner(`⚠️ EA ${esc(label)} là bản cũ nên KHÔNG tự BE được. Gỡ nó khỏi chart rồi cài <code>mt5/service.mq5</code> trên MT5 đó.`);
 }
 
 // ===== Báo cáo BE_DONE của EA => tin cho chủ bot =====

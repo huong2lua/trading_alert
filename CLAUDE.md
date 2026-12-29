@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-A long-running Node.js (ESM) process around one Telegram bot, plus an MT5 Expert Advisor (`mt5/ea.mq5`). `src/index.js` starts the bot, the calendar, the range bot and the TCP bridge, then loops forever on `runSession()` (`src/session.js`), the TradingView connection behind the signal feed.
+A long-running Node.js (ESM) process around one Telegram bot, plus an MT5 service (`mt5/service.mq5`), which the code, the docs and the bot's messages call "the EA". `src/index.js` starts the bot, the calendar, the range bot and the TCP bridge, then loops forever on `runSession()` (`src/session.js`), the TradingView connection behind the signal feed.
 
 This file holds only what applies everywhere. Details are in a CLAUDE.md inside each folder, loaded when a file there is read or edited. **Write new details in that folder's CLAUDE.md, not here**, and only what the code comments do not already say.
 
@@ -10,7 +10,7 @@ This file holds only what applies everywhere. Details are in a CLAUDE.md inside 
 
 1. **XAUUSD M15 signal feed** (`src/session.js` → `src/analyze.js` → `src/outputs/signal.js`): each closed OANDA:XAUUSD candle gets ATR, a 4-colour MACD, a CISD check, an RSI fan and the previous day's levels, and is posted with copy buttons.
 2. **USD high-impact calendar** (`src/calendar/`): a digest at 07:00 Mon–Fri, an alert 30 min before each event, the result after it; `/today`, `/week`.
-3. **Telegram → MT5 bridge** (`src/bot.js`, `src/bridge/`, `mt5/ea.mq5`): the owner pastes a trade command into a private chat and the bot pushes it over TCP to the connected EAs.
+3. **Telegram → MT5 bridge** (`src/bot.js`, `src/bridge/`, `mt5/service.mq5`): the owner pastes a trade command into a private chat and the bot pushes it over TCP to the connected EAs.
 4. **`/liq`** (`src/liquidity.js`): high/low of yesterday, of yesterday's NY session and of last week.
 5. **Daily range** (`src/range/`): forecasts the day's High − Low; a report at 07:00 Mon–Fri, alerts at P50/P90, `/range`.
 6. **CISD auto-entry** (`src/autotrade.js`, `/cisd`): a one-shot arm; the next candle with a matching CISD sends the order by itself.
@@ -43,7 +43,7 @@ Times shown to the user are Asia/Ho_Chi_Minh. Trading days run 17:00 → 17:00 A
 - Code comments, logs and user-facing messages are in Vietnamese. CLAUDE.md files are in English.
 - **The trade path never waits.** `session.js` calls `onClosedCandle` (auto orders) before `publish`, and `sendToEas` is synchronous. grammY handles updates one at a time, so any command that loads data goes through `slow()` in `src/bot.js`, which does not await it; otherwise a trade command sent right after it would wait.
 - **Signals keep no state.** Every indicator is recomputed from the candle history on each close, so a reconnect never resets or repeats one.
-- **One order syntax, four places**: `orderText` (`src/orders.js`, copy buttons and `/cisd`), `parseCommand` and `toEaLines` (`src/bridge/command.js`), `ProcessSignalJson` (`mt5/ea.mq5`). Change them together. The EA's JSON parser is naive: flat objects only, no nesting, no arrays.
+- **One order syntax, four places**: `orderText` (`src/orders.js`, copy buttons and `/cisd`), `parseCommand` and `toEaLines` (`src/bridge/command.js`), `ProcessSignalJson` (`mt5/service.mq5`). Change them together. The EA's JSON parser is naive: flat objects only, no nesting, no arrays.
 - `orderPlans` reads the ATR levels by key name (`upper0382` … `lower2000`, suffixes in `LEVEL_KEYS`, `src/indicators/atr.js`). Renaming one breaks the buttons.
 - State files under `data/` go through `src/storage.js` (atomic write).
 - Time: `zonedParts` (`src/time.js`) to calculate, `src/format.js` for VN time strings. Building an `Intl.DateTimeFormat` is expensive, so never build one per call.
@@ -61,4 +61,4 @@ Times shown to the user are Asia/Ho_Chi_Minh. Trading days run 17:00 → 17:00 A
 | calendar, event results | `src/calendar/CLAUDE.md` |
 | TradingView connection, candles | `src/tradingview/CLAUDE.md` |
 | daily range | `src/range/CLAUDE.md`, `src/range/README.md` |
-| the EA | `mt5/CLAUDE.md` |
+| the EA (an MT5 service) | `mt5/CLAUDE.md` |
