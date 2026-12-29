@@ -1,3 +1,4 @@
+import { DEEP_WARN_ATR } from '../config.js';
 import { getTpR } from '../settings.js';
 import { VN_TZ, pad2, zonedParts } from '../time.js';
 import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from '../orders.js';
@@ -96,13 +97,18 @@ export function formatMessage0(r, { mode = 'color' } = {}) {
 
 // Bàn phím dưới tin, cùng lưới nên nhãn luôn thẳng cột:
 // - hàng nhãn Close / Good / Deep: bấm copy giá đóng / SL của lệnh Deep BUY / SL của lệnh Deep SELL (LABEL_COPY);
+//   nhãn Deep màu đỏ khi ATR < DEEP_WARN_ATR (Telegram chỉ có đỏ / xanh lá / xanh dương);
 // - 2 hàng nút copy lệnh, chữ trên nút là chấm 🟢 (BUY) hoặc 🔴 (SELL) rồi entry đầu làm tròn tới số nguyên.
 // Chuỗi copy lệnh giữ giá đầy đủ, đúng cú pháp lệnh bot (src/orders.js, TP_R đổi bằng /tpr).
 export function buildKeyboard(r) {
   const plans = orderPlans(r, getTpR());
   return {
     inline_keyboard: [
-      OPTIONS.map((o) => ({ text: OPTION_NAME[o], copy_text: { text: LABEL_COPY[o](r, plans) } })),
+      OPTIONS.map((o) => ({
+        text: OPTION_NAME[o],
+        copy_text: { text: LABEL_COPY[o](r, plans) },
+        ...(o === 'D' && r.atr < DEEP_WARN_ATR && { style: 'danger' }),
+      })),
       ...SIDES.map((side) =>
         OPTIONS.map((o) => ({
           text: `${SIDE_ICON[side]} ${Math.round(plans[side][o].entries[0])}`, // chữ trên nút: số nguyên; copy giữ giá đầy đủ
