@@ -2,7 +2,7 @@ import { TIMEFRAME } from '../config.js';
 import { round } from '../utils.js';
 
 const DAY_SEC = 86_400;
-const BAR_SEC = 900; // chỉ dùng cho M15: ngưỡng SL_WARN mới kiểm trên khung này
+const BAR_SEC = 900; // chỉ dùng cho M15: ngưỡng SL_WARN và LOW_ATR_RATIO mới kiểm trên khung này
 const MIN_SAMPLES = 8; // 4 nến/phiên => cần ít nhất 2 phiên trước
 
 /**

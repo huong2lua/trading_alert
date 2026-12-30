@@ -35,7 +35,7 @@ Times shown to the user are Asia/Ho_Chi_Minh. Trading days run 17:00 → 17:00 A
 - `TELEGRAM_OWNER_ID`: the only user whose private messages are trade commands.
 - `SOCKET_TOKEN`: the secret EAs send in HELLO. Without it the bridge does not start.
 - `TV_SESSION` + `TV_SIGNATURE`: optional TradingView login; anonymous unless both are set. `TV_SERVER`: `data` (default, free accounts) or `prodata` (paid accounts, Essential and up).
-- `TIMEFRAME`: default `15`. Other values lose features: the short-SL warning needs `15`, `/cisd` needs a number of minutes, the level lines never appear on `1`.
+- `TIMEFRAME`: default `15`. Other values lose features: the short-SL warning and the ❗️ line of the M15 message need `15`, `/cisd` needs a number of minutes, the level lines never appear on `1`.
 - `LOG=1`: prints routine logs. Set it locally, leave it out on the server.
 
 ## Rules for every file

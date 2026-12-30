@@ -1,4 +1,4 @@
-import { DEEP_WARN_ATR } from '../config.js';
+import { DEEP_WARN_ATR, LOW_ATR_RATIO } from '../config.js';
 import { getTpR } from '../settings.js';
 import { VN_TZ, pad2, zonedParts } from '../time.js';
 import { OPTIONS, OPTION_NAME, SIDES, orderPlans, orderText } from '../orders.js';
@@ -39,7 +39,7 @@ function statusText(r, mode) {
     : `${signal} | ${state} – nến thứ ${r.colorStreak}`;
 }
 
-// Các dòng giữa tin (CISD, RSI, chạm mức) không có emoji, chỉ dòng đầu và dòng 🕯️ cuối có
+// Các dòng giữa tin (CISD, RSI, chạm mức) không có emoji, chỉ dòng đầu, dòng ❗️ và dòng 🕯️ cuối có
 
 // Dòng CISD, chỉ có khi nến vừa đóng tạo CISD (xem indicators/cisd.js)
 function cisdLine(r) {
@@ -80,6 +80,13 @@ const LABEL_COPY = {
 const fixed1 = (v) => (Number.isFinite(v) ? v.toFixed(1) : '–');
 const candleLine = (r) => `🕯️${fixed1(r.rangeATR2)}x_ATR(${fixed1(r.atr)}) ${timeTags()}`;
 
+// Dòng ❗️ ngay trên dòng 🕯️, chỉ có khi ATR nhỏ so với biên độ nến M15 thường có trong giờ tới (indicators/hourrange.js):
+// SL tính theo ATR dễ bị quét sớm. Tách biệt với màu nhãn Deep (DEEP_WARN_ATR). Thiếu hourRange => không có dòng
+function lowAtrLine(r) {
+  if (r.hourRange === null || r.atr >= LOW_ATR_RATIO * r.hourRange) return null;
+  return `⚠️ Range bất thường | BT: ~${fixed1(r.hourRange)} giá❗️`;
+}
+
 // Dòng đầu: "N️⃣⭐️ " (N = số tín hiệu, không có tín hiệu thì bỏ) + "tín hiệu | trạng thái"
 export function formatMessage0(r, { mode = 'color' } = {}) {
   const n = signalCount(r, mode);
@@ -89,6 +96,7 @@ export function formatMessage0(r, { mode = 'color' } = {}) {
     rsiLine(r),
     ...levelLines(r),
     '',
+    lowAtrLine(r),
     candleLine(r),
   ]
     .filter((line) => line !== null) // giữ dòng trống '' làm ngăn cách

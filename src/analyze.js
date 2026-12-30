@@ -25,7 +25,7 @@ export function analyzeClosedCandle(closedCandles) {
     ...calcCisd(closedCandles),
     ...calcRsiFan(closedCandles), // RSI/EMA/WMA và tín hiệu quạt mở
     ...calcDayLevels(closedCandles), // PDH/PDL/NYH/NYL của phiên D1 trước
-    ...calcHourRange(closedCandles), // biên độ nến thường có trong 1 giờ tới (cảnh báo SL ngắn)
+    ...calcHourRange(closedCandles), // biên độ nến thường có trong 1 giờ tới (cảnh báo SL ngắn, dòng ❗️ của tin M15)
     ...calcLevels(closed.close, atr),
   };
 }

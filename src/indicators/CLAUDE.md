@@ -30,4 +30,4 @@ Pure functions over the closed candles (oldest → newest, last = just closed). 
 ## ATR levels and `hourRange`
 
 - `calcATR` (`atr.js`) is shared with `src/range/calc.js`.
-- `hourRange` (`hourrange.js`) is used only by the short-SL warning (`src/slwarn.js`). It is `null` on any timeframe other than M15, the only one its thresholds were measured on.
+- `hourRange` (`hourrange.js`) is used by the short-SL warning (`src/slwarn.js`) and the ❗️ line of the M15 message (`src/outputs/signal.js`). It is `null` on any timeframe other than M15, the only one their thresholds were measured on.
